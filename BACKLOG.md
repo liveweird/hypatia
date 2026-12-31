@@ -81,6 +81,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   limit that `.claude/docs/security.md` "Outbound email" states.
 - [new] **Signing up for the mail about suggestions while the mail settings cannot be read** answers `500`; sign-in and password reset answer
   `503` (`users/UserRoutes.kt`).
+- [new] **An agent's request before its call can hold a database connection for 30 s.** The switch and the key are read under a limit of 5 s, but
+  PostgreSQL ends a statement that waits for a lock only after 30 s, and the answer waits with it. `withStatementBudget` would bound both.
 - [new] **Server tests that fail only because the computer is busy.** Five hit their time limit (one minute, in one case 20 s) in a full local
   build beside other projects' containers (2026-12-30, 55 minutes), and passed on GitHub and alone. A longer limit for local runs would do.
 - [new] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.

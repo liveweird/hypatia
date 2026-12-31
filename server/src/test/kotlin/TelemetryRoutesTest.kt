@@ -125,7 +125,8 @@ class TelemetryRoutesTest {
     }
 
     @Test
-    fun `current reports the live bounds as limits, the integration ones null while that API is off`() = testApplication {
+    fun `current reports the live bounds as limits, the integration ones null while agent access is off`() = testApplication {
+        agentAccessOff()
         boot()
         val limits = seededClient("telemetry-limits", UserRole.ADMIN).current().limits
 
@@ -140,8 +141,8 @@ class TelemetryRoutesTest {
     }
 
     @Test
-    fun `current reports the integration bounds while that API is on`() = testApplication {
-        boot("integration.enabled" to "true")
+    fun `current reports the integration bounds while agent access is on`() = testApplication {
+        boot()
         val limits = seededClient("telemetry-limits-int", UserRole.ADMIN).current().limits
 
         assertTrue(limits.integrationEnabled)
@@ -469,8 +470,26 @@ class TelemetryRoutesTest {
         assertNull(s.connectorQueued)
         assertNull(s.importRunning)
         assertNull(s.importRefusals)
-        assertNull(s.integrationInUse, "no integration rows: the API is off")
+        assertNull(s.integrationInUse, "no integration rows in that tick")
         assertNull(s.integrationRefusals)
+    }
+
+    @Test
+    fun `current shows no integration figure while agent access is off, whatever the newest tick holds`() = testApplication {
+        agentAccessOff()
+        boot()
+        val id = store.seedProcess(lastSeen = now - 10_000, startedAt = now - TELE_HOUR)
+        val m = TelemetryMetrics
+        store.put(
+            rawRow(id, latest, m.CONNECTOR_ACTIVE, 2.0),
+            rawRow(id, latest, m.INTEGRATION_IN_USE, 0.0), rawRow(id, latest, m.INTEGRATION_REFUSALS, 0.0),
+        )
+
+        val process = seededClient("telemetry-agents-off", UserRole.ADMIN).current().processes.single { it.id == id }
+
+        assertEquals(2, process.pressure.connectorActive)
+        assertNull(process.pressure.integrationInUse)
+        assertNull(process.pressure.integrationRefusals)
     }
 
     @Test

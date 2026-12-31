@@ -61,7 +61,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 class McpReachTest {
 
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 
@@ -460,7 +460,7 @@ class McpReachTest {
         ScheduledCopyDatabase.emptyCopy()
         val fixture = ToadieOwnerFixture()
         with(fixture) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val payments = team("payments")
             val store = entity("store", payments)
@@ -492,7 +492,7 @@ class McpReachTest {
         ScheduledCopyDatabase.emptyCopy()
         val fixture = ToadieOwnerFixture()
         with(fixture) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val ours = entity("ours")
             val theirs = entity("theirs")

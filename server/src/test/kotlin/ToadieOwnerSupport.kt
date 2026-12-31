@@ -133,10 +133,7 @@ internal class ToadieOwnerFixture {
         assertEquals(HttpStatusCode.NoContent, response.status, response.bodyAsText())
     }
 
-    /**
-     * A key made by the user [userId] on this application, which the shared test keys are not of; `integration.enabled` must be among
-     * what [readingToadie] was given.
-     */
+    /** A key made by the user [userId] on this application, which the shared test keys are not of. */
     suspend fun ApplicationTestBuilder.agent(userId: UInt, access: KeyAccess = KeyAccess.toEverything(IntegrationScope.WRITE)): McpAgent {
         val name = "agent-$tag-${ids.incrementAndGet()}"
         val created = app.attributes[IntegrationClientServiceKey].create(name, userId, access)

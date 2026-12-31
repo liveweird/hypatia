@@ -202,7 +202,7 @@ class LineageMethodTrialTest {
      * small sample takes about 40, so the trial is told in three sessions.
      */
     private fun session(block: suspend ApplicationTestBuilder.(HttpClient) -> Unit) = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         block(catalogAdmin())
     }

@@ -6,6 +6,8 @@ import ch.nokillswit.authz.requireAdmin
 import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.paging.optionalString
 import ch.nokillswit.integration.IntegrationPressureKey
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.appSwitchGate
 import ch.nokillswit.sync.SyncServiceKey
 import io.ktor.http.HttpStatusCode
 import io.ktor.resources.Resource
@@ -40,17 +42,18 @@ fun Application.configureTelemetryRoutes() {
     val store = TelemetryStore(attributes[DatabaseKey])
     val reads = TelemetryReads(store, config.sampleIntervalSeconds)
     val poolMaxSize = environment.config.property("postgres.pool.maxSize").getString().toInt()
-    // Resolved per request: the integration API is configured AFTER the feature routes (and may be absent), and the import seam is
-    // only read, never cached, so the answer is always the live bound.
-    val limits: () -> TelemetryLimits = {
+    // Resolved per request: the integration API is configured AFTER the feature routes, and the import seam and the agent access
+    // switch are only read, never cached, so the answer is always the live one.
+    val limits: suspend () -> TelemetryLimits = {
         val imports = attributes.getOrNull(SyncServiceKey)?.pressure()
+        val agentAccess = appSwitchGate().isOn(AppSwitch.AGENT_ACCESS)
         val integration = attributes.getOrNull(IntegrationPressureKey)?.invoke()
         TelemetryLimits(
             importPermits = imports?.permits ?: 0,
             connectorWorkers = imports?.connectorWorkers ?: 0,
             connectorQueueCapacity = imports?.connectorQueueCapacity ?: 0,
-            integrationEnabled = integration != null,
-            integrationPermits = integration?.permits,
+            integrationEnabled = agentAccess,
+            integrationPermits = integration?.permits?.takeIf { agentAccess },
             poolMaxSize = poolMaxSize,
         )
     }

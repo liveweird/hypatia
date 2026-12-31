@@ -601,7 +601,7 @@ class ToadieReferenceCopyTest {
 
     @Test
     fun `a key reads a title in get_asset only, and cannot search the entities`() = testApplication {
-        readingToadie("integration.enabled" to "true")
+        readingToadie()
         val admin = administrator()
         val db = admin.shopDatabase()
         val orders = admin.assetAt(db.id, "${db.name}.public.orders")

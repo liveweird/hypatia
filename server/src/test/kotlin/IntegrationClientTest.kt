@@ -568,7 +568,7 @@ class IntegrationClientTest {
 
     @Test
     fun `a change reaches the key at its next request, and the key stays the same`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val first = admin.addDatabase()

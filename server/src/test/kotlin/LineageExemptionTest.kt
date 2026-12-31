@@ -491,7 +491,7 @@ class LineageExemptionTest {
 
     @Test
     fun `the note is in no log, audit event, history entry or agent's answer, and the audit says the ids alone`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val (admin, adminId) = catalogAdminAndId()
         val flow = admin.flow()

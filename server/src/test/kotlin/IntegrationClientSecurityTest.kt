@@ -39,7 +39,7 @@ class IntegrationClientSecurityTest {
      */
     @Test
     fun `a login JWT opens no integration door and an integration key opens no REST door`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
 
         val email = uniqueEmail("int-reverse")
@@ -83,7 +83,7 @@ class IntegrationClientSecurityTest {
     /** An agent never approves: no key of any scope opens the routes where a person decides what an agent suggested. */
     @Test
     fun `no key of any scope can approve or reject a suggestion`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val owner = TestUsers.seed(uniqueEmail("int-decide"), "pw")
         val plainClient = jsonClient()
@@ -195,7 +195,7 @@ class IntegrationClientSecurityTest {
      */
     @Test
     fun `admission is consulted only after authentication`() = testApplication {
-        configureApp("integration.enabled" to "true", "integration.admissionPermits" to "0")
+        configureApp("integration.admissionPermits" to "0")
         startApplication()
         val owner = TestUsers.seed(uniqueEmail("int-admission"), "pw")
         val (_, key) = TestIntegrationClients.service.create("Admission order probe", owner)

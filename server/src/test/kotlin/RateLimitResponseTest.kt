@@ -38,7 +38,7 @@ class RateLimitResponseTest {
 
     @Test
     fun `exhausting the integration bucket answers a 429 problem body before authentication`() = testApplication {
-        configureApp("integration.enabled" to "true", "security.rateLimit.integrationPerMinute" to "3")
+        configureApp("security.rateLimit.integrationPerMinute" to "3")
         startApplication()
         val client = jsonClient()
 

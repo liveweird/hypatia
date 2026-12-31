@@ -38,7 +38,7 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 class McpChangeReachTest {
 
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

@@ -60,7 +60,7 @@ class DatabaseBusyTest {
         "The database \"${database.name}\" is being imported or changed. Nothing was changed; try again shortly"
 
     private suspend fun ApplicationTestBuilder.setUp(vararg overrides: Pair<String, String>): HttpClient {
-        configureApp("integration.enabled" to "true", *overrides)
+        configureApp(*overrides)
         startApplication()
         return catalogAdmin()
     }

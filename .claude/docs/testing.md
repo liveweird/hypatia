@@ -25,6 +25,12 @@ Use it instead of hand-rolling setup.
   `fixedMail(mailer)`. A test of the stored settings takes a database of its own (`MailSettingsDatabase`) and, to have the
   application ask it, `storedMail()` after `configureApp` (`MailTransportTest`). `mailEnabled` is a hint kept 5 s: a test that
   changes the gate moves its clock (`MailHintClockKey`).
+- Switches: a consumer asks `appSwitchGate()` at every use. `configureApp` puts a fixed answer in place (`fixedSwitches()`:
+  agent access on, telemetry off), so that no test depends on the rows of `app_switches` in the shared database, which nobody
+  writes. `agentAccessOff()` switches agent access off, `switchGate(gate)` changes the answer; both come before
+  `startApplication()`. A test of the stored switches takes a database of its own (`AppSwitchDatabase`,
+  `AppSwitchServiceTest.kt`) and, to have the application ask it, `storedSwitches()` after `configureApp` (`AgentAccessTest`).
+  `telemetry.enabled` is still what starts the sampler.
 - `jsonClient()` and `authedClient(email, password)` are the standard HTTP clients; both install `hypatiaTestClientDefaults()`
   (JSON, `application/problem+json`, and the OpenAPI conformance plugin). `authedClient` logs in and attaches the bearer.
   `seededClient(prefix, role)` is seed plus login in one line (default role `USER`). `postJson`/`putJson`/`HttpClient.login` are

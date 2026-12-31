@@ -121,7 +121,7 @@ class RequestDecompressionTest {
 
     @Test
     fun `a gzip integration body is refused so the scanned bytes are the parsed bytes`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val owner = TestUsers.seed(uniqueEmail("int-gzip"), "pw")
         val (_, key) = TestIntegrationClients.service.create("Gzip probe", owner)

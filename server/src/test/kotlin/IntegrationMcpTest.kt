@@ -51,7 +51,7 @@ import kotlin.test.assertTrue
  */
 class IntegrationMcpTest {
     private suspend fun ApplicationTestBuilder.enabledApp() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 
@@ -136,7 +136,9 @@ class IntegrationMcpTest {
 
     @Test
     fun `disabled endpoint is absent`() = testApplication {
-        usePostgresTestcontainer()
+        configureApp()
+        agentAccessOff()
+        startApplication()
         assertEquals(HttpStatusCode.NotFound, jsonClient().post("/integration/mcp").status)
     }
 

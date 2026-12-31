@@ -21,13 +21,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 
 /**
  * `telemetry/PressureCollector.kt`: every seam figure lands as a row of its metric, the refusal counters become per-interval deltas,
- * an absent seam (the integration API when disabled) writes nothing - and, over a real application, the keys the collector reads are
+ * an absent seam writes nothing - and, over a real application, the keys the collector reads are
  * the ones the composition root publishes.
  */
 class PressureCollectorTest {
@@ -101,14 +100,15 @@ class PressureCollectorTest {
         assertTrue(withoutIntegration.none { it.metric.name.startsWith("integration.") }, "no integration rows without the key")
     }
 
-    private fun tickedMetrics(vararg overrides: Pair<String, String>): Set<String> = runBlocking {
+    private fun tickedMetrics(agentAccess: Boolean): Set<String> = runBlocking {
         val store = telemetryStore()
         wipeTelemetry(store)
         val identity = testIdentity()
         lateinit var app: Application
         var metrics = emptySet<String>()
         testApplication {
-            configureApp("telemetry.enabled" to "true", *overrides)
+            configureApp("telemetry.enabled" to "true")
+            if (!agentAccess) agentAccessOff()
             application {
                 app = this
                 attributes.put(TelemetryOverridesKey, TelemetryOverrides(identity = identity, firstTickDelayMillis = Long.MAX_VALUE / 4))
@@ -121,31 +121,32 @@ class PressureCollectorTest {
     }
 
     @Test
-    fun `a sampled application writes the seams the composition root publishes, the integration rows only when the API is on`() {
-        val without = tickedMetrics("integration.enabled" to "false")
-        for (metric in listOf("import.running", "import.refusals", "connector.active", "connector.queued")) {
-            assertTrue(metric in without, "$metric in $without")
+    fun `a sampled application writes the seams the composition root publishes, with agent access on and off`() {
+        for (agentAccess in listOf(true, false)) {
+            val written = tickedMetrics(agentAccess)
+            for (metric in listOf("import.running", "import.refusals", "connector.active", "connector.queued")) {
+                assertTrue(metric in written, "$metric in $written")
+            }
+            assertEquals(
+                setOf("integration.in_use", "integration.refusals"),
+                written.filter { it.startsWith("integration.") }.toSet(),
+                "agent access $agentAccess",
+            )
         }
-        assertTrue(without.none { it.startsWith("integration.") }, "$without")
-
-        val with = tickedMetrics("integration.enabled" to "true")
-        assertEquals(
-            setOf("integration.in_use", "integration.refusals"),
-            with.filter { it.startsWith("integration.") }.toSet(),
-        )
     }
 
     @Test
     fun `the keys are published where the seams are built`() = testApplication {
-        configureApp("integration.enabled" to "false")
+        configureApp()
+        agentAccessOff()
         startApplication()
         assertNotNull(application.attributes.getOrNull(SyncServiceKey), "the import service")
-        assertNull(application.attributes.getOrNull(IntegrationPressureKey), "absent while the integration API is off")
+        assertNotNull(application.attributes.getOrNull(IntegrationPressureKey), "published while agent access is off too")
     }
 
     @Test
     fun `the integration key is a live function of the limits`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val pressure = assertNotNull(application.attributes.getOrNull(IntegrationPressureKey))
         val reading = pressure()

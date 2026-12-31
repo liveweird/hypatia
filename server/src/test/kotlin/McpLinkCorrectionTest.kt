@@ -115,7 +115,7 @@ class McpLinkCorrectionTest {
     }
 
     private suspend fun ApplicationTestBuilder.shop(): Shop {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         return Shop(admin, admin.shopDatabase())

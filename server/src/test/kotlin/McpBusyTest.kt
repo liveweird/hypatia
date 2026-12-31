@@ -25,8 +25,8 @@ import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 /** What the agents are told while the database is slow: a held lock stands for a statement that has much to do. */
 class McpBusyTest {
-    private suspend fun ApplicationTestBuilder.enabled(vararg settings: Pair<String, String>) {
-        configureApp("integration.enabled" to "true", *settings)
+    private suspend fun ApplicationTestBuilder.started(vararg settings: Pair<String, String>) {
+        configureApp(*settings)
         startApplication()
     }
 
@@ -42,7 +42,7 @@ class McpBusyTest {
 
     @Test
     fun `a key whose requests are slow leaves room for the other keys`() = testApplication {
-        enabled()
+        started()
         withMcpAgent(IntegrationScope.READ) { busy ->
             withMcpAgent(IntegrationScope.READ) { other ->
                 val holder = holdLocks("LOCK TABLE classifications IN ACCESS EXCLUSIVE MODE")
@@ -67,7 +67,7 @@ class McpBusyTest {
 
     @Test
     fun `calls that a key makes at once are all answered, though only two run at a time`() = testApplication {
-        enabled()
+        started()
         withMcpAgent(IntegrationScope.READ) { agent ->
             val answers = coroutineScope { List(6) { async(Dispatchers.IO) { agent.call("list_databases") } }.awaitAll() }
             answers.forEach { assertEquals(false, it.isError, "${it.data}") }
@@ -91,7 +91,7 @@ class McpBusyTest {
     @Test
     fun `every tool that reads answers TIMEOUT after its five seconds and leaves nothing working in the database`() = testApplication {
         // A place for each call, so that what is measured is the read and not the wait for a turn.
-        enabled("integration.admissionPermits" to "${calls.size}")
+        started("integration.admissionPermits" to "${calls.size}")
         withMcpAgent(IntegrationScope.READ) { agent ->
             val reading = agent.tools().filter { it["annotations"]?.jsonObject?.get("readOnlyHint")?.jsonPrimitive?.boolean == true }
             // `describe_lineage_method` is a text: it reads nothing.

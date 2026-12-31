@@ -1,20 +1,29 @@
 package ch.nokillswit.plugins
 
+import ch.nokillswit.auth.INTEGRATION_RATE_LIMIT
 import ch.nokillswit.authz.NotFoundException
 
 import io.ktor.server.application.*
 import io.ktor.server.http.content.*
+import io.ktor.server.plugins.ratelimit.RateLimitName
+import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.response.respondFile
 import io.ktor.server.routing.*
 import java.io.File
+
+/** The `404` of a path under `/integration/` that answers nothing: an unknown one, and the MCP endpoint while it is switched off. */
+internal const val NO_INTEGRATION_ENDPOINT = "Integration endpoint not found"
 
 fun Application.configureRouting() {
     val staticDir = environment.config.propertyOrNull("web.staticDir")?.getString()?.takeIf { it.isNotBlank() }
 
     routing {
-        // Reserve machine API paths even when disabled; never answer an API request with SPA HTML.
-        route("/integration/{path...}") {
-            handle { throw NotFoundException("Integration endpoint not found") }
+        // Reserve machine API paths; never answer an API request with SPA HTML. In the bucket of the MCP endpoint, whose headers are
+        // on every answer: without them here, they would tell the endpoint that is switched off from a path that is not there.
+        rateLimit(RateLimitName(INTEGRATION_RATE_LIMIT)) {
+            route("/integration/{path...}") {
+                handle { throw NotFoundException(NO_INTEGRATION_ENDPOINT) }
+            }
         }
         if (staticDir != null) {
             // Serve the built React SPA: hashed assets plus a fallback to index.html

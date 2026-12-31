@@ -89,9 +89,9 @@ class OwnerQuestionTest {
         val pair = OwnerQuestionAnswerRequest(hand.id, toadie.id)
     }
 
-    private suspend fun ApplicationTestBuilder.asked(toadieFirst: Boolean = false, vararg extra: Pair<String, String>): Asked =
+    private suspend fun ApplicationTestBuilder.asked(toadieFirst: Boolean = false): Asked =
         with(fixture) {
-            readingToadie(*extra)
+            readingToadie()
             askedAgain(toadieFirst)
         }
 
@@ -340,7 +340,7 @@ class OwnerQuestionTest {
 
     @Test
     fun `every change of the hand-set owner forgets the Keep, and changed back it asks again`() = testApplication {
-        val asked = asked(extra = arrayOf("integration.enabled" to "true"))
+        val asked = asked()
         with(asked) {
             val other = admin.createOwner()
             for ((way, change) in waysToChange(asked, other)) {
@@ -650,7 +650,7 @@ class OwnerQuestionTest {
 
     @Test
     fun `anybody who is signed in may answer, nobody without a token and no key`() = testApplication {
-        val asked = asked(extra = arrayOf("integration.enabled" to "true"))
+        val asked = asked()
         with(asked) {
             val paths = listOf("keep", "follow").map { "/api/v1/assets/$asset/owner-question/$it" }
             val key = fixture.app.attributes[IntegrationClientServiceKey]
@@ -694,7 +694,7 @@ class OwnerQuestionTest {
 
     @Test
     fun `no tool of a key says anything of a question, open or kept`() = testApplication {
-        val asked = asked(extra = arrayOf("integration.enabled" to "true"))
+        val asked = asked()
         with(asked) {
             val path = "${db.name}.public.orders"
             val agent = agent(adminId, IntegrationScope.TRUSTED)

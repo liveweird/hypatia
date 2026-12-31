@@ -237,7 +237,7 @@ class SuggestionSeparationTest {
     @Test
     fun `a waiting classification, description and link show on no surface of the confirmed catalog, and on all once a person approves`() =
         testApplication {
-            configureApp("integration.enabled" to "true")
+            configureApp()
             startApplication()
             val admin = catalogAdmin()
             val tag = UUID.randomUUID().toString().take(8).filter { it.isLetterOrDigit() }.lowercase()
@@ -342,7 +342,7 @@ class SuggestionSeparationTest {
     @Test
     fun `a waiting correction of a link shows on no surface of the confirmed catalog, and on all once a person approves`() =
         testApplication {
-            configureApp("integration.enabled" to "true")
+            configureApp()
             startApplication()
             val admin = catalogAdmin()
             val db = admin.addDatabase()
@@ -380,7 +380,7 @@ class SuggestionSeparationTest {
     @Test
     fun `a waiting classification neither settles a result to check nor makes one, and both change once a person approves`() =
         testApplication {
-            configureApp("integration.enabled" to "true")
+            configureApp()
             startApplication()
             val admin = catalogAdmin()
             val db = admin.addDatabase()
@@ -435,7 +435,7 @@ class SuggestionSeparationTest {
 
     @Test
     fun `an owner that waits shows on no surface of the confirmed catalog, and on all once a person approves`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
@@ -522,7 +522,7 @@ class SuggestionSeparationTest {
         ScheduledCopyDatabase.emptyCopy()
         val fixture = ToadieOwnerFixture()
         with(fixture) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val payments = team("payments")
             val store = entity("store", payments)
@@ -572,7 +572,7 @@ class SuggestionSeparationTest {
             ScheduledCopyDatabase.emptyCopy()
             val fixture = ToadieOwnerFixture()
             with(fixture) {
-                readingToadie("integration.enabled" to "true")
+                readingToadie()
                 val (admin, adminId) = administratorAndId()
                 val payments = team("payments")
                 val store = entity("store", payments)
@@ -648,7 +648,7 @@ class SuggestionSeparationTest {
     @Test
     fun `the graph, the query language and the tools of a key do not have the filter, so an agent cannot learn what waits`() =
         testApplication {
-            configureApp("integration.enabled" to "true")
+            configureApp()
             startApplication()
             val admin = catalogAdmin()
             val db = admin.shopDatabase()
@@ -698,7 +698,7 @@ class SuggestionSeparationTest {
 
     @Test
     fun `a waiting classification neither settles a step of a path nor asks for one`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val db = admin.shopDatabase()
@@ -727,7 +727,7 @@ class SuggestionSeparationTest {
     @Test
     fun `the graph answers the same whether or not link suggestions wait or their lines were asked for, and no key has them`() =
         testApplication {
-            configureApp("integration.enabled" to "true")
+            configureApp()
             startApplication()
             val admin = catalogAdmin()
             val db = admin.shopDatabase()

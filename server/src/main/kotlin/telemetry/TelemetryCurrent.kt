@@ -34,7 +34,7 @@ private val PROCESS_METRICS: List<MetricDef> = TelemetryMetrics.all.filter {
  */
 internal class TelemetryCurrentReport(
     private val reads: TelemetryReads,
-    private val limits: () -> TelemetryLimits,
+    private val limits: suspend () -> TelemetryLimits,
     private val intervalSeconds: Int,
 ) {
     suspend fun build(now: Long): TelemetryCurrent {
@@ -53,11 +53,12 @@ internal class TelemetryCurrentReport(
         val cluster = reads.latestCluster(with(TelemetryMetrics) { listOf(DB_SIZE, DB_GROUP_SIZE, CATALOG_ROWS) })
         // Requests merge over the LIVE processes only: a stale one's last interval is not "the latest interval".
         val live = processes.filter { it.id !in stale }.mapNotNull { samples[it.id] }
+        val capacities = limits()
         return TelemetryCurrent(
             generatedAt = now,
             sampleIntervalSeconds = intervalSeconds,
-            limits = limits(),
-            processes = processes.map { it.toWire(samples[it.id], it.id in stale) },
+            limits = capacities,
+            processes = processes.map { it.toWire(samples[it.id], it.id in stale, capacities.integrationEnabled) },
             catalog = catalog(cluster),
             requests = requests(live),
         )
@@ -87,7 +88,8 @@ internal class TelemetryCurrentReport(
             .sortedWith(compareBy({ it.startedAt }, { it.id }))
     }
 
-    private fun ProcessRow.toWire(sample: ProcessSample?, stale: Boolean): TelemetryProcess {
+    /** [agentAccess] off: the integration figures are null, whatever a sample holds (the sampler writes them all the same). */
+    private fun ProcessRow.toWire(sample: ProcessSample?, stale: Boolean, agentAccess: Boolean): TelemetryProcess {
         fun bytes(metric: MetricDef) = sample?.value(metric)?.roundToLong()
         fun count(metric: MetricDef) = sample?.value(metric)?.roundToInt()
         fun whole(metric: MetricDef) = sample?.value(metric)?.roundToLong()
@@ -123,8 +125,8 @@ internal class TelemetryCurrentReport(
             pressure = TelemetryPressure(
                 importRunning = count(TelemetryMetrics.IMPORT_RUNNING), importRefusals = whole(TelemetryMetrics.IMPORT_REFUSALS),
                 connectorActive = count(TelemetryMetrics.CONNECTOR_ACTIVE), connectorQueued = count(TelemetryMetrics.CONNECTOR_QUEUED),
-                integrationInUse = count(TelemetryMetrics.INTEGRATION_IN_USE),
-                integrationRefusals = whole(TelemetryMetrics.INTEGRATION_REFUSALS),
+                integrationInUse = count(TelemetryMetrics.INTEGRATION_IN_USE).takeIf { agentAccess },
+                integrationRefusals = whole(TelemetryMetrics.INTEGRATION_REFUSALS).takeIf { agentAccess },
             ),
         )
     }

@@ -619,7 +619,7 @@ class ToadieUsageTest {
 
     @Test
     fun `a key with a limited reach finds by users only what it sees, and the vocabulary explains the list`() = testApplication {
-        readingToadie("integration.enabled" to "true")
+        readingToadie()
         val admin = administrator()
         val seenStore = store("seen-$tag")
         val hiddenStore = store("hidden-$tag")

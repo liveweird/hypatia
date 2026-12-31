@@ -509,7 +509,7 @@ class OwnerTeamTieTest {
 
     @Test
     fun `list_owners says nothing of the team of a tied owner but the name it took`() = testApplication {
-        readingToadie("integration.enabled" to "true")
+        readingToadie()
         val (admin, adminId) = administratorAndId()
         val payments = team("$tag-payments", title = "$tag-title")
         toadieSays(payments)

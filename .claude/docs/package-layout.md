@@ -16,7 +16,8 @@ auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP cli
 mail/              the mail settings an administrator sets (`MailSettings` and the seal, `MailSettingsModels`, `MailSettingsService`,
                    `MailSettingsGate`: the gate over the row, `MailCheck`: the test mail, `MailStart`: what a start does, `MailRoutes`)
 switches/          what an administrator turns on and off while the application runs (`AppSwitch` and its wire shapes in
-                   `AppSwitchModels`, `AppSwitchService`: the rows of `app_switches`, read at every use, `AppSwitchRoutes`)
+                   `AppSwitchModels`, `AppSwitchService`: the rows of `app_switches`, read at every use, `AppSwitchGate`: what a
+                   consumer asks, `AppSwitchRoutes`)
 toadie/            reading the sister app Toadie: the connection an administrator sets (`ToadieConnection` and its seal,
                    `ToadieConnectionService`, `ToadieConnectionModels`, `ToadieConnectionCheck`: the test, `ToadieStart`: what a start
                    does for it) and the reader:

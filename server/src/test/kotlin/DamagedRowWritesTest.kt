@@ -45,7 +45,7 @@ class DamagedRowWritesTest {
     private val leaked = "LEAKED"
 
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

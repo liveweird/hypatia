@@ -359,7 +359,7 @@ class SuggestedGraphLinksTest {
 
     @Test
     fun `a request that is wrong is refused, and an integration key never reads the lines`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val bare = jsonClient()

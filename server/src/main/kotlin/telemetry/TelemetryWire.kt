@@ -22,8 +22,8 @@ data class TelemetryCurrent(
 )
 
 /**
- * The capacities of the bounded things the pressure section reports. The integration figures are null while the integration API is
- * disabled ([integrationEnabled] false); the rest always hold.
+ * The capacities of the bounded things the pressure section reports. The integration figures are null while agent access is
+ * switched off ([integrationEnabled] false); the rest always hold.
  */
 @Serializable
 data class TelemetryLimits(
@@ -93,7 +93,7 @@ data class TelemetryJvm(
 
 /**
  * The bounded things at the latest sample: gauges are the value at the sample, the `*Refusals` describe the latest sample INTERVAL.
- * The integration figures are null while that API is disabled (no rows are written).
+ * The integration figures are null while agent access is switched off.
  */
 @Serializable
 data class TelemetryPressure(

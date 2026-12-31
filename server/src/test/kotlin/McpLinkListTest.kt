@@ -32,7 +32,7 @@ import kotlinx.serialization.json.jsonPrimitive
 class McpLinkListTest {
 
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

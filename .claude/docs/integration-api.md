@@ -8,7 +8,12 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
 
 ## Switch and authentication
 
-- The endpoint exists only when `integration.enabled` is true (`INTEGRATION_ENABLED`, default `false`). Key management under
+- Agent access is the switch `AGENT_ACCESS`, which an administrator sets while the application runs
+  (`PUT /api/v1/switches/AGENT_ACCESS`); it is off until one turns it on. The route is always registered and the switch is read for
+  every request and never kept, so a change counts at the next request, on every instance. Off, every caller gets the `404` of a
+  path under `/integration/` that does not exist, with a key or without: no key is looked at, `last_used_at` is not stamped and no
+  `integration.auth_failed` is written. A call that passed the switch runs to its end, one that still waits for its place included.
+  A switch that cannot be read is answered as a key that cannot be read (never as on). Key management under
   `/api/v1/integration-clients` works either way, so an admin can prepare keys first.
 - A request carries exactly one `Authorization: Bearer hypatia_int_<43 URL-safe characters>` header
   (`INTEGRATION_API_KEY_PREFIX`; the 43 characters encode 256 random bits). Anything else, an unknown key and a revoked key all
@@ -17,8 +22,11 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
 - Only the SHA-256 digest of a key is stored (`integration_clients.key_hash`; a hash with no work factor is enough for 256 random
   bits). Authentication is one conditional update on the non-revoked row that also stamps `last_used_at`, so a revoke that
   commits first wins; the scope and the reach are read after it, under the lock it holds on the row ([persistence.md](persistence.md)). A request already authorized may finish.
-- Order inside the route (`Integration.kt`): per-IP rate bucket, then authentication and the per-key allowance under a 5 s
-  deadline, and only then the wait for a place ("Limits"). An unauthenticated flood therefore never takes one or waits for one.
+- Order inside the route (`Integration.kt`): per-IP rate bucket, then the switch, authentication and the per-key allowance under
+  one 5 s deadline, and only then the wait for a place ("Limits"). An unauthenticated flood therefore never takes one or waits for
+  one. The bucket counts, and answers its `429`, while agent access is off too; every path under `/integration/` shares it, so its
+  headers do not tell the endpoint from a path that is not there. Other methods than `POST` answer that same `404`,
+  on or off.
 
 ## Keys and clients
 

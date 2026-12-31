@@ -10,6 +10,9 @@ import ch.nokillswit.infra.mail.MailGate
 import ch.nokillswit.infra.mail.MailGateOverrideKey
 import ch.nokillswit.infra.mail.MailNow
 import ch.nokillswit.infra.mail.Mailer
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.AppSwitchGate
+import ch.nokillswit.switches.AppSwitchGateOverrideKey
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -79,12 +82,36 @@ internal fun ApplicationTestBuilder.mailThrough(mailer: Mailer, publicUrl: Strin
  */
 internal fun ApplicationTestBuilder.storedMail() = application { attributes.remove(MailGateOverrideKey) }
 
+/** The fixed answer about the switches: by default the one of [configureApp], agent access on and telemetry off. */
+internal fun fixedSwitches(agentAccess: Boolean = true, telemetry: Boolean = false) = AppSwitchGate { switch ->
+    when (switch) {
+        AppSwitch.AGENT_ACCESS -> agentAccess
+        AppSwitch.TELEMETRY -> telemetry
+    }
+}
+
+/**
+ * Puts [gate] in place of the one [configureApp] gives, before the application starts. It is asked at every use, so a gate whose
+ * answer changes is followed by the running application.
+ */
+internal fun ApplicationTestBuilder.switchGate(gate: AppSwitchGate) = application { attributes.put(AppSwitchGateOverrideKey, gate) }
+
+/** The application under test has agent access switched off. */
+internal fun ApplicationTestBuilder.agentAccessOff() = switchGate(fixedSwitches(agentAccess = false))
+
+/**
+ * The application under test asks the switches stored in its database instead of the fixed answer of [configureApp], which has to
+ * come first. Only for a database of the test's own (`AppSwitchDatabase`): the shared one's rows are nobody's.
+ */
+internal fun ApplicationTestBuilder.storedSwitches() = application { attributes.remove(AppSwitchGateOverrideKey) }
+
 /**
  * Points the app at the shared Testcontainers Postgres (with CSRF off) WITHOUT starting it —
  * callers that assert startup behavior (fail-closed checks) add their own overrides and call
  * `startApplication()` themselves. Later duplicate keys win in [MapApplicationConfig], so
  * [overrides] may replace the defaults listed first. Its mail goes to the log with [TEST_PUBLIC_URL] through a fixed gate, so that
  * no test depends on the row of the mail settings in the shared database ([mailOff], [mailThrough], [mailGate], [storedMail]).
+ * The switches are a fixed answer for the same reason ([fixedSwitches]; [agentAccessOff], [switchGate], [storedSwitches]).
  */
 fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) {
     environment {
@@ -112,6 +139,7 @@ fun ApplicationTestBuilder.configureApp(vararg overrides: Pair<String, String>) 
     application {
         // A gate that the test put there itself stays, whichever of the two came first.
         if (!attributes.contains(MailGateOverrideKey)) attributes.put(MailGateOverrideKey, fixedMail(LogMailer()))
+        if (!attributes.contains(AppSwitchGateOverrideKey)) attributes.put(AppSwitchGateOverrideKey, fixedSwitches())
     }
 }
 

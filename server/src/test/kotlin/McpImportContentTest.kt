@@ -45,7 +45,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class McpImportContentTest {
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

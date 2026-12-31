@@ -33,7 +33,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class McpOwnerSuggestionTest {
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

@@ -697,7 +697,7 @@ class TrustedCertificatesTest {
 
     @Test
     fun `an agent that lists the databases is told nothing of whom they trust`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val trusted = leaf()

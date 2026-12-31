@@ -46,7 +46,7 @@ private const val ACCESS_CHANGED_PROBLEM_TYPE = "urn:hypatia:access-changed"
 /**
  * Admin management of the MCP endpoint's technical clients — ADMIN-only INCLUDING reads. A client's key and name never change;
  * what it may do, its scope and lists, does (PUT {id}/access), and POST {id}/revoke is the terminal disable. Deliberately NOT
- * gated by `integration.enabled`, so an admin can prepare keys before enabling the endpoint.
+ * gated by the agent access switch, so an admin can prepare keys before switching the endpoint on.
  */
 fun Application.configureIntegrationClientRoutes() {
     val clientService = attributes[IntegrationClientServiceKey]

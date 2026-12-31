@@ -78,7 +78,7 @@ class McpCatalogToolsTest {
     private suspend fun ApplicationTestBuilder.reader(block: suspend (Agent) -> Unit) = agent(IntegrationScope.READ, block)
 
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 
@@ -523,7 +523,7 @@ class McpCatalogToolsTest {
             ScheduledCopyDatabase.emptyCopy()
             val fixture = ToadieOwnerFixture()
             with(fixture) {
-                readingToadie("integration.enabled" to "true")
+                readingToadie()
                 val (admin, adminId) = administratorAndId()
                 val payments = team("payments")
                 val store = entity("store", payments)
@@ -1098,7 +1098,7 @@ class McpCatalogToolsTest {
 
     @Test
     fun `import_schema for a new database is busy while an import runs, and creates none`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         application { attributes.put(SyncTestPatienceKey, 200.milliseconds) }
         startApplication()
         val admin = catalogAdmin()

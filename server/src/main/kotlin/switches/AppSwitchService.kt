@@ -23,7 +23,7 @@ val AppSwitchServiceKey = AttributeKey<AppSwitchService>("AppSwitchService")
  * The rows of `app_switches`. Nothing read here is kept: each use reads the row, so every instance follows a change at its next
  * use. A switch with no row is off.
  */
-class AppSwitchService(private val database: R2dbcDatabase) {
+class AppSwitchService(private val database: R2dbcDatabase) : AppSwitchGate {
     private suspend fun <T> transaction(block: suspend R2dbcTransaction.() -> T): T =
         suspendTransaction(database, transactionIsolation = IsolationLevel.READ_COMMITTED) { block() }
 
@@ -31,7 +31,7 @@ class AppSwitchService(private val database: R2dbcDatabase) {
         SqlText("SELECT enabled FROM app_switches WHERE name = ").bind(switch.name).sql(if (forUpdate) " FOR UPDATE" else "")
             .rows { it.bool("enabled") }.singleOrNull()
 
-    suspend fun isOn(switch: AppSwitch): Boolean = transaction { stored(switch) ?: false }
+    override suspend fun isOn(switch: AppSwitch): Boolean = transaction { stored(switch) ?: false }
 
     /** Every switch, in the order of [AppSwitch]. */
     suspend fun states(): List<AppSwitchState> = transaction {

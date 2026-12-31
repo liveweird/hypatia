@@ -112,7 +112,7 @@ internal class ReferenceShop(
 /** Runs [block] on an application whose Toadie is read, unless [reads] is false. */
 internal fun ToadieOwnerFixture.referenceShop(reads: Boolean = true, block: suspend ToadieOwnerFixture.(ReferenceShop) -> Unit) =
     testApplication {
-        readingToadie("integration.enabled" to "true")
+        readingToadie()
         if (!reads) connections().saveForTest(apiKey = null, enabled = false)
         val (admin, adminId) = administratorAndId()
         block(ReferenceShop(this@referenceShop, this, admin, adminId, admin.shopDatabase()))

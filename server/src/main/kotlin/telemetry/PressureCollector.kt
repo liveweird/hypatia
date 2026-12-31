@@ -6,11 +6,11 @@ import ch.nokillswit.sync.ImportPressure
 /**
  * The pressure section's per-process collector (`.claude/docs/observability.md` "Telemetry"): the bounded things that answer "is
  * Hypatia near a limit?" - the schema imports (their two permits), the connector pool that reads the catalogued databases, and the
- * integration API's admission. Each source is a function seam resolved at `ApplicationStarted`; an absent one (the integration API
- * when disabled) writes no rows. Counters that only grow (the refusals) become DELTAS against the previous read, kept here, the
- * first against zero (the process start); a counter that went backwards is clamped to 0. The baselines advance in [commit], which the
- * sampler calls only after the readings were durably stored, so an interval whose write failed is not lost: the next [collect]
- * reports the deltas of both. Not thread-safe - the sampler ticks from one coroutine.
+ * integration API's admission. Each source is a function seam resolved at `ApplicationStarted`; an absent one writes no rows.
+ * Counters that only grow (the refusals) become DELTAS against the previous read, kept here, the first against zero (the process
+ * start); a counter that went backwards is clamped to 0. The baselines advance in [commit], which the sampler calls only after the
+ * readings were durably stored, so an interval whose write failed is not lost: the next [collect] reports the deltas of both.
+ * Not thread-safe - the sampler ticks from one coroutine.
  */
 class PressureCollector(
     private val imports: (() -> ImportPressure)? = null,

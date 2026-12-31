@@ -63,7 +63,7 @@ class McpToadieReadTest {
     @Test
     fun `an item says the entity, its state, the note and who uses it, and no team, no person and no owner`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val payments = team("payments")
             val store = entity("store", payments).copy(title = "Orders store")
@@ -129,7 +129,7 @@ class McpToadieReadTest {
     @Test
     fun `the state says what became of the entity, and a number of users only where it is known`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val leaving = entity("leaving").copy(title = "Leaving")
             val lonely = entity("lonely")
@@ -165,7 +165,7 @@ class McpToadieReadTest {
     @Test
     fun `at most 10 users of an entity are listed, the first by title, and the number of all`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val store = entity("store")
             // By title, which is the other way round than by name.
@@ -184,7 +184,7 @@ class McpToadieReadTest {
     @Test
     fun `neither a team nor a person of Toadie is told, and a team that uses the entity is only counted`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val store = entity("store")
             val spare = entity("spare")
@@ -215,7 +215,7 @@ class McpToadieReadTest {
     @Test
     fun `no query of a key finds anything by a team or a person, as a person's does`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val store = entity("store")
             val helpers = team("helpers").uses(store, "uses")
@@ -283,7 +283,7 @@ class McpToadieReadTest {
     @Test
     fun `a key with a list that happens to name every database is still told the number only`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val store = entity("store")
             toadieSays(store, entity("service", blueprint = "service").uses(store, "uses"))
@@ -301,7 +301,7 @@ class McpToadieReadTest {
     @Test
     fun `at most 50 references are listed, all of the asset's own among them, and the answer says that there are more`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val db = admin.shopDatabase()
             val (root, table) = listOf(db.name, "${db.name}.public.orders").map { admin.assetAt(db.id, it) }
@@ -327,7 +327,7 @@ class McpToadieReadTest {
     @Test
     fun `a reference that waits for a person is none of them, whichever key suggested it`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             val store = entity("store")
             val waiting = entity("waiting")
@@ -362,7 +362,7 @@ class McpToadieReadTest {
     @Test
     fun `the tool says what the list is, whose text it holds and what a limited key is not told`() = testApplication {
         with(ToadieOwnerFixture()) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (_, adminId) = administratorAndId()
             val told = agent(adminId).tools().single { it.text("name") == "get_asset" }.text("description").orEmpty()
             val fields = listOf("SAME", "USED_BY", "CURRENT", "GONE", "UNKNOWN", "NOT_READ", "goneSince", "from", "usedByTotal")

@@ -82,7 +82,7 @@ internal class ClientBudget(
  */
 class IntegrationPressure(val inUse: Int, val permits: Int, val refusals: Long)
 
-/** Published by `configureIntegration` when the API is enabled: the telemetry sampler and its read API are the readers. */
+/** Published by `configureIntegration`, whether agent access is on or not: the telemetry sampler and its read API are the readers. */
 val IntegrationPressureKey = AttributeKey<() -> IntegrationPressure>("IntegrationPressure")
 
 /**

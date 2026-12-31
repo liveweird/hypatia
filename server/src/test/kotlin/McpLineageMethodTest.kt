@@ -27,7 +27,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class McpLineageMethodTest {
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

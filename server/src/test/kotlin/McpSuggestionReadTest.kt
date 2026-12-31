@@ -49,7 +49,7 @@ import kotlinx.serialization.json.long
  */
 class McpSuggestionReadTest {
     private suspend fun ApplicationTestBuilder.enabled() {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
     }
 

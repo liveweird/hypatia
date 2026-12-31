@@ -47,7 +47,7 @@ class McpToadieWriteTest {
 
     private fun agents(block: suspend ToadieOwnerFixture.(Agents) -> Unit) = testApplication {
         with(fixture) {
-            readingToadie("integration.enabled" to "true")
+            readingToadie()
             val (admin, adminId) = administratorAndId()
             block(Agents(ReferenceShop(fixture, this@testApplication, admin, adminId, admin.shopDatabase()), fixture, this@testApplication))
         }

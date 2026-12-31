@@ -2,15 +2,19 @@ package ch.nokillswit.integration
 
 import ch.nokillswit.audit.audit
 import ch.nokillswit.auth.INTEGRATION_RATE_LIMIT
+import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TooManyRequestsException
 import ch.nokillswit.authz.UnauthorizedException
+import ch.nokillswit.plugins.NO_INTEGRATION_ENDPOINT
 import ch.nokillswit.plugins.respondProblem
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.appSwitchGate
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.application
 import io.ktor.server.application.call
-import io.ktor.server.application.log
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.ratelimit.RateLimitName
 import io.ktor.server.plugins.ratelimit.rateLimit
@@ -21,13 +25,11 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 
-/** Registers the separately authenticated MCP endpoint (`POST /integration/mcp`) when explicitly enabled. */
+/**
+ * Registers the separately authenticated MCP endpoint (`POST /integration/mcp`). The route is always there; whether it answers is
+ * the switch [AppSwitch.AGENT_ACCESS], asked at every request.
+ */
 fun Application.configureIntegration() {
-    val enabled = environment.config.propertyOrNull("integration.enabled")?.getString()?.toBoolean() == true
-    if (!enabled) {
-        log.info("Integration API disabled (integration.enabled=false)")
-        return
-    }
     val clients = attributes[IntegrationClientServiceKey]
     val catalogs = KeyCatalog.Source(this)
     // The admission-permit count is a test seam only (never set in application.yaml): zero permits prove admission runs AFTER
@@ -41,7 +43,7 @@ fun Application.configureIntegration() {
 
     routing {
         // The per-IP bucket (registered in configureAuthRoutes, where the plugin is installed) fronts every integration
-        // route; authentication then precedes admission.
+        // route; the switch and authentication then precede admission.
         rateLimit(RateLimitName(INTEGRATION_RATE_LIMIT)) {
             route("/integration/mcp") {
                 encodeMcpResponsesWithMcpJson()
@@ -58,18 +60,29 @@ fun Application.configureIntegration() {
 }
 
 /**
- * Authentication and the per-client allowance under the five-second deadline, BEFORE any admission permit is taken: an
- * unauthenticated flood must never take or wait for a place. Answers the 408 itself and returns null when the deadline passes.
+ * The switch, authentication and the per-client allowance under the one five-second deadline, BEFORE any admission permit is
+ * taken: an unauthenticated flood must never take or wait for a place. Answers the 408 itself and returns null when the deadline
+ * passes. The switch is judged here only: a call that passed it runs to its end, one that still waits for its place included.
  */
 internal suspend fun ApplicationCall.authenticateIntegration(
     clients: IntegrationClientService,
     limits: IntegrationLimits,
 ): IntegrationClientPrincipal? {
     val principal = withTimeoutOrNull(EXECUTION_TIMEOUT_MILLIS) {
+        requireAgentAccess()
         integrationCaller(clients).also { requireRateAllowance(limits, it) }
     }
     if (principal == null) respondProblem(HttpStatusCode.RequestTimeout, "Integration request timed out")
     return principal
+}
+
+/**
+ * Read at every request and before the key is looked at: while agent access is off nothing is authenticated, stamped or audited,
+ * and every caller gets the answer of a path that is not there. A switch that cannot be read throws, as a key that cannot be
+ * read does: it never counts as on.
+ */
+private suspend fun ApplicationCall.requireAgentAccess() {
+    if (!application.appSwitchGate().isOn(AppSwitch.AGENT_ACCESS)) throw NotFoundException(NO_INTEGRATION_ENDPOINT)
 }
 
 /**

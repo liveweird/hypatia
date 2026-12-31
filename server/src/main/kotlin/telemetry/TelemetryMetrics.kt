@@ -85,7 +85,7 @@ object TelemetryMetrics {
     val CONNECTOR_ACTIVE = gauge("connector.active", MetricUnit.COUNT, MetricGroup.PRESSURE)
     val CONNECTOR_QUEUED = gauge("connector.queued", MetricUnit.COUNT, MetricGroup.PRESSURE)
 
-    /** The integration API (only while it is enabled): admission permits taken, and the requests refused in the interval. */
+    /** The integration API (zeros while agent access is off): admission permits taken, and the requests refused in the interval. */
     val INTEGRATION_IN_USE = gauge("integration.in_use", MetricUnit.COUNT, MetricGroup.PRESSURE)
     val INTEGRATION_REFUSALS = delta("integration.refusals", MetricUnit.COUNT, MetricGroup.PRESSURE)
 

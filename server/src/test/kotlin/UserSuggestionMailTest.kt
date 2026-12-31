@@ -124,7 +124,7 @@ class UserSuggestionMailTest {
 
     @Test
     fun `no key of any scope can choose it`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val email = uniqueEmail("mail-key-owner")
         val owner = TestUsers.seed(email, "pw")

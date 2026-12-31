@@ -400,7 +400,7 @@ class ToadieReferenceFilterTest {
 
     @Test
     fun `a key asks for them in a query and reads them in get_asset, and has no way to add or remove one`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val admin = catalogAdmin()
         val db = admin.twoSchemas()

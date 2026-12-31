@@ -201,7 +201,6 @@ class LatencyCollectorTest {
 
     @Test
     fun `the integration routes are labelled and each 429 counts once`() = withCollector(
-        "integration.enabled" to "true",
         "security.rateLimit.integrationPerMinute" to "2",
     ) { collector ->
         repeat(2) { client.post("/integration/mcp") } // 401s: admitted, then unauthenticated
@@ -250,7 +249,7 @@ class LatencyCollectorTest {
 
     @Test
     fun `the label rule selects exactly the heavy routes of the real routing tree`() = testApplication {
-        configureApp("integration.enabled" to "true")
+        configureApp()
         startApplication()
         val routes = application.plugin(RoutingRoot).leaves().map(::normaliseRoute).distinct()
         assertTrue(routes.size > 50, "the walk found the application's routes: ${routes.size}")

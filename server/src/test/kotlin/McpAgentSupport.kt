@@ -82,7 +82,7 @@ internal class McpAgent(val http: HttpClient, val key: String, val clientId: UIn
     }
 }
 
-/** Runs [block] with a fresh key of [scope] on a started application (`configureApp("integration.enabled" to "true")` first). */
+/** Runs [block] with a fresh key of [scope] on an application started with agent access on ([configureApp]). */
 internal suspend fun ApplicationTestBuilder.withMcpAgent(scope: IntegrationScope, block: suspend (McpAgent) -> Unit) =
     withMcpAgent(KeyAccess.toEverything(scope), block)
 
