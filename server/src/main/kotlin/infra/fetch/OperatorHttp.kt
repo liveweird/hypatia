@@ -109,8 +109,8 @@ class OperatorResponse(
  * An HTTP client for OPERATOR-CONFIGURED endpoints: the SSO issuer's discovery, JWKS and token
  * endpoints (`auth/sso/`) and Toadie (`toadie/`), whose addresses whoever runs Hypatia names.
  * Either may legitimately sit on a private network (the e2e stub IdP lives on a Docker network),
- * so it must NEVER be handed a URL taken from a request: only values of the SSO settings or
- * configuration, of the configured issuer's own discovery document, or of the connection to Toadie,
+ * so it must NEVER be handed a URL taken from a request: only values of the SSO
+ * settings, of the issuer's own discovery document, or of the connection to Toadie,
  * saved or being tested by an administrator. The address rule (`JudgedAddress.kt`) comes with the
  * factory: [forSso] and [forSsoTest], confined to `auth/sso/`, hold every call to it by themselves; [forToadie],
  * confined to `toadie/`, judges names at the connection, and `toadie/` judges an address that is

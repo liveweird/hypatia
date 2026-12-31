@@ -1,12 +1,15 @@
 package ch.nokillswit
 
 import ch.nokillswit.auth.LoginResponse
+import ch.nokillswit.auth.LogoutResponse
 import ch.nokillswit.auth.RefreshRequest
 import ch.nokillswit.auth.hashPassword
+import ch.nokillswit.auth.sso.LoginOptionsResponse
 import ch.nokillswit.auth.sso.SsoClockKey
 import ch.nokillswit.auth.sso.SsoEntered
 import ch.nokillswit.auth.sso.SsoGate
 import ch.nokillswit.auth.sso.SsoGateOverrideKey
+import ch.nokillswit.auth.sso.SsoHintClockKey
 import ch.nokillswit.auth.sso.SsoHttpKey
 import ch.nokillswit.auth.sso.SsoSettingsRequest
 import ch.nokillswit.auth.sso.SsoSettingsService
@@ -18,7 +21,9 @@ import ch.nokillswit.auth.sso.SsoTestProblem
 import ch.nokillswit.auth.sso.SsoTestRequest
 import ch.nokillswit.auth.sso.SsoTestResponse
 import ch.nokillswit.auth.sso.SsoTestTimeKey
+import ch.nokillswit.infra.StartEnvironmentKey
 import ch.nokillswit.infra.crypto.FieldCipher
+import ch.nokillswit.infra.db.configureBootstrap
 import ch.nokillswit.infra.fetch.MAX_FETCH_BYTES
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.integration.IntegrationClientServiceKey
@@ -28,6 +33,7 @@ import ch.nokillswit.plugins.ProblemDetail
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -181,14 +187,19 @@ class SsoSettingsTestFlowTest {
         signInClient: OperatorHttp? = null,
         testClient: OperatorHttp? = null,
         elapsed: (() -> Long)? = null,
+        /** The clock of the sign-in page's hint. */
+        hintClock: AtomicLong? = null,
+        vararg overrides: Pair<String, String>,
     ) {
         // No reading of Toadie is left due for the clock of this application.
         ScheduledCopyDatabase.emptyCopy()
         configureApp(
             "postgres.jdbcUrl" to ScheduledCopyDatabase.jdbcUrl,
             "postgres.r2dbcUrl" to ScheduledCopyDatabase.r2dbcUrl,
+            *overrides,
         )
         application {
+            if (hintClock != null) attributes.put(SsoHintClockKey) { hintClock.get() }
             attributes.put(SsoHttpKey, signInClient ?: stub.http(timeout = timeout, lookup = lookup))
             attributes.put(SsoTestHttpKey, testClient ?: stub.http(timeout = timeout, lookup = lookup))
             if (elapsed != null) attributes.put(SsoTestTimeKey, elapsed)
@@ -236,6 +247,25 @@ class SsoSettingsTestFlowTest {
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         return response.body<SsoSettingsState>().revision
     }
+
+    /** A test sign-in that passes, by an identity of the address [email]. */
+    private suspend fun Administrator.pass(stub: StubIdp, browser: HttpClient, email: String = uniqueEmail("sso-settings-flow")) {
+        val attempt = client.startTest()
+        assertEquals("ok", browser.callback(attempt.cookie, stub.authorize(attempt.location, mapOf("email" to email))).outcome())
+    }
+
+    /** A save of the settings as they are, with what needs no test changed; a blank secret keeps the stored one. */
+    private suspend fun Administrator.turn(enabled: Boolean, autoProvision: Boolean = false, label: String? = null) {
+        val state = client.state()
+        val request = SsoSettingsRequest(
+            label ?: state.label, state.issuer, state.clientId, null, state.scopes, state.allowedEmailDomains, autoProvision, enabled,
+            state.revision,
+        )
+        val response = client.putJson(SETTINGS_PATH, request)
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+    }
+
+    private suspend fun HttpClient.button(): String? = get("/api/v1/login/options").body<LoginOptionsResponse>().sso?.label
 
     private fun value(query: String): String = ssoRows(query).single()
 
@@ -324,6 +354,136 @@ class SsoSettingsTestFlowTest {
             assertEquals(accounts, accounts(), "an identity without an account gets none")
             assertEquals(2, stub.jwksFetches.get())
             assertEquals(4, stub.discoveryFetches.get())
+        }
+    }
+
+    @Test
+    fun `after a pass and the switch people sign in with the copy in use, and a save counts at once`() = testApplication {
+        StubIdp().use { stub ->
+            stub.discoveryOverrides = mapOf("end_session_endpoint" to "${stub.issuer}/v1/logout")
+            // A clock that stands still: only a save or a passed test changes the button.
+            started(stub, hintClock = AtomicLong())
+            val admin = signedIn()
+            val browser = browser()
+            assertNull(browser.button())
+            admin.save(stub, domains = listOf("test"), label = "Tested ID")
+            admin.pass(stub, browser)
+            assertNull(browser.button(), "passed, and not switched on")
+            admin.turn(enabled = true)
+            assertEquals("Tested ID", browser.button())
+            val query = StubIdp.queryOf(browser.start().location)
+            assertEquals(stub.clientId, query["client_id"])
+            assertEquals("openid email profile", query["scope"])
+            assertEquals(REDIRECT, query["redirect_uri"])
+
+            // Accounts are not made at a first sign-in until the administrator says so.
+            val stranger = uniqueEmail("sso-settings-flow")
+            val accounts = accounts()
+            withAuditCapture { audit ->
+                browser.assertRefused(browser.signIn(stub, mapOf("email" to stranger)), "not_allowed")
+                assertNotNull(failureOf(audit, "account_missing"))
+                browser.assertRefused(browser.signIn(stub, mapOf("email" to "someone@elsewhere.sso.test")), "not_allowed")
+                assertNotNull(failureOf(audit, "domain_not_allowed"))
+            }
+            assertEquals(accounts, accounts())
+            val person = uniqueEmail("sso-settings-flow")
+            val personId = account(UserRole.USER, person)
+            assertEquals(personId, browser.signInAndExchange(stub, mapOf("email" to person)).userId, "a matching account is linked")
+
+            admin.turn(enabled = true, autoProvision = true, label = "Renamed")
+            assertEquals("Renamed", browser.button())
+            val session = browser.signInAndExchange(stub, mapOf("email" to stranger))
+            val url = jsonClient().post("/api/v1/logout") { bearerAuth(session.token) }.body<LogoutResponse>().endSessionUrl
+            assertEquals("$PUBLIC_URL/login", StubIdp.queryOf(url)["post_logout_redirect_uri"])
+
+            admin.turn(enabled = false, autoProvision = true)
+            assertNull(browser.button())
+            assertEquals(HttpStatusCode.NotFound, browser.get(START).status)
+        }
+    }
+
+    @Test
+    fun `a passed test has this instance offer the button and read the provider anew`() = testApplication {
+        StubIdp().use { stub ->
+            started(stub, hintClock = AtomicLong())
+            val admin = signedIn()
+            val browser = browser()
+            admin.save(stub)
+            admin.pass(stub, browser)
+            admin.turn(enabled = true, autoProvision = true)
+            browser.signInAndExchange(stub, mapOf("email" to uniqueEmail("sso-settings-flow")))
+            val discovery = stub.discoveryFetches.get()
+            val keys = stub.jwksFetches.get()
+            browser.signInAndExchange(stub, mapOf("email" to uniqueEmail("sso-settings-flow")))
+            assertEquals(discovery to keys, stub.discoveryFetches.get() to stub.jwksFetches.get(), "both are kept")
+
+            // A copy in use that cannot be read offers no button, and that answer is kept.
+            ScheduledCopyDatabase.sql("UPDATE sso_settings SET used_client_secret_enc = 'not an envelope'")
+            admin.turn(enabled = true, autoProvision = true)
+            assertNull(browser.button())
+            admin.pass(stub, browser)
+            assertEquals("Acme", browser.button(), "a pass clears the hint: the clock has not moved")
+
+            browser.signInAndExchange(stub, mapOf("email" to uniqueEmail("sso-settings-flow")))
+            // The test reads the discovery twice (its start and its callback) and the keys once; the sign-in after it, each once.
+            assertEquals(discovery + 3 to keys + 2, stub.discoveryFetches.get() to stub.jwksFetches.get())
+        }
+    }
+
+    @Test
+    fun `the application's own gate gives up by the database's limit, and nothing answers 500`() = testApplication {
+        StubIdp().use { stub ->
+            stub.discoveryOverrides = mapOf("end_session_endpoint" to "${stub.issuer}/v1/logout")
+            started(stub, overrides = arrayOf("postgres.statementTimeoutSeconds" to "3"))
+            val admin = signedIn()
+            val browser = browser()
+            admin.save(stub)
+            admin.pass(stub, browser)
+            admin.turn(enabled = true, autoProvision = true)
+            val session = browser.signInAndExchange(stub, mapOf("email" to uniqueEmail("sso-settings-flow")))
+
+            val held = holdLocks("LOCK TABLE sso_settings IN ACCESS EXCLUSIVE MODE", url = ScheduledCopyDatabase.jdbcUrl)
+            try {
+                withTimeout(30_000) {
+                    assertNull(browser.button())
+                    withAuditCapture { audit ->
+                        assertEquals("/login#sso_error=failed", browser.get(START).headers[HttpHeaders.Location])
+                        val logout = jsonClient().post("/api/v1/logout") { bearerAuth(session.token) }
+                        assertEquals(HttpStatusCode.NoContent, logout.status)
+                        val event = audit.events.single { it.message == "logout" }
+                        assertTrue(event.hasKeyValue("sso", "unavailable"))
+                    }
+                }
+            } finally {
+                held.release()
+            }
+        }
+    }
+
+    @Test
+    fun `with every removed variable set single sign-on is off, and a start warns once without a value`() = testApplication {
+        StubIdp().use { stub ->
+            val old = listOf(
+                "SSO_ENABLED", "SSO_LABEL", "SSO_ISSUER", "SSO_CLIENT_ID", "SSO_CLIENT_SECRET", "SSO_REDIRECT_URI",
+                "SSO_POST_LOGOUT_REDIRECT_URI", "SSO_SCOPES", "SSO_ALLOWED_EMAIL_DOMAINS",
+            )
+            started(stub)
+            // A test cannot set the variables of its own process, and the application's modules have run before a test's: the
+            // bootstrap of a start runs again with them. That nothing else reads them is `RemovedVariablesTest`.
+            application.attributes.put(StartEnvironmentKey, old.associateWith { if (it == "SSO_ENABLED") "true" else "old-$it" })
+            val log = LogCapture(Logger.ROOT_LOGGER_NAME)
+            try {
+                application.configureBootstrap()
+                val warning = log.events.single { "no longer read" in it.formattedMessage }
+                assertEquals(Level.WARN, warning.level)
+                old.forEach { assertTrue(it in warning.formattedMessage, it) }
+                assertFalse("old-" in log.text())
+                assertEquals(1, log.events.count { it.formattedMessage == "Single sign-on is off" })
+                assertNull(browser().button())
+                assertEquals(HttpStatusCode.NotFound, browser().get(START).status)
+            } finally {
+                log.detach()
+            }
         }
     }
 

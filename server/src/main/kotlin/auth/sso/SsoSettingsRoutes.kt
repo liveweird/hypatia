@@ -43,6 +43,7 @@ fun Application.configureSsoSettingsRoutes() {
     val sessions = attributes[AuthSessionServiceKey]
     val settingsTest = attributes[SsoSettingsTestKey]
     val cookie = attributes[SsoAttemptCookieKey]
+    val hint = attributes[SsoHintKey]
 
     routing {
         authenticate {
@@ -63,6 +64,8 @@ fun Application.configureSsoSettingsRoutes() {
                 } catch (refusal: SsoNeedsPasswordAdministrator) {
                     refuseSwitchingOn(caller.userId, "no_password_administrator", refusal)
                 }
+                // The sign-in page of this instance is told at once.
+                hint.forget()
                 audit(
                     "sso.settings_updated",
                     "byUserId" to caller.userId.toLong(),

@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -39,6 +40,19 @@ class SsoProvidersTest {
         listOf(0, 2, 3).forEach { assertSame(entries[it], providers.find(issuers[it])) }
         assertNull(providers.find("https://never-asked.test"))
         assertEquals(4, providers.size, "a look makes no entry")
+    }
+
+    @Test
+    fun `an entry that is dropped is made anew, and the others stay`() {
+        val providers = SsoProviders(::Kept)
+        val one = providers.of("https://one.test")
+        val two = providers.of("https://two.test")
+        providers.forget("https://one.test")
+        providers.forget("https://never-asked.test")
+        assertEquals(1, providers.size)
+        assertNull(providers.find("https://one.test"))
+        assertNotSame(one, providers.of("https://one.test"))
+        assertSame(two, providers.find("https://two.test"))
     }
 
     @Test

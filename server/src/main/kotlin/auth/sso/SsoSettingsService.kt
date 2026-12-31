@@ -17,6 +17,7 @@ import io.ktor.util.AttributeKey
 import io.r2dbc.spi.IsolationLevel
 import io.r2dbc.spi.R2dbcException
 import io.r2dbc.spi.Row
+import java.net.URI
 import java.security.GeneralSecurityException
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
@@ -38,6 +39,23 @@ enum class SettledSsoSecret { ABSENT, KEPT, REWRITTEN, UNREADABLE }
 
 /** What became of the secret as entered and of the one in use. */
 class SettledSsoSecrets(val entered: SettledSsoSecret, val inUse: SettledSsoSecret)
+
+/** How single sign-on stands, for the one line of a start: nothing of it is a secret. */
+sealed interface SsoStanding {
+    /** Not switched on. */
+    data object Off : SsoStanding
+
+    class InEffect(
+        /** The host of the issuer in use, never its URL. */
+        val issuerHost: String?,
+        val autoProvision: Boolean,
+        /** Some domains only are admitted. */
+        val domainsRestricted: Boolean,
+    ) : SsoStanding
+
+    /** Switched on, with a copy in use that cannot be used: its secret does not open, or this mode does not allow its values. */
+    class NotInEffect(val secretUnreadable: Boolean) : SsoStanding
+}
 
 /** What a save changed, for the audit trail: which, never what to. */
 class SsoSettingsSaved(
@@ -256,6 +274,18 @@ class SsoSettingsService(
         val stored = transaction { storedOrNull() } ?: return null
         val connection = stored.inUse?.takeIf { stored.enabled }?.let(::usable) ?: return null
         return SsoNow(connection, stored.label, stored.admittedDomains, stored.autoProvision)
+    }
+
+    /** How single sign-on stands now, judged as [current] judges it; a row that is gone is off. */
+    suspend fun standing(): SsoStanding {
+        val stored = transaction { storedOrNull() }
+        if (stored == null || !stored.enabled) return SsoStanding.Off
+        val inUse = stored.inUse
+        return if (inUse == null || usable(inUse) == null) {
+            SsoStanding.NotInEffect(secretUnreadable = inUse != null && !opens(inUse.secretEnc, inUse.seal))
+        } else {
+            SsoStanding.InEffect(URI(inUse.issuer).host, stored.autoProvision, stored.admittedDomains.isNotEmpty())
+        }
     }
 
     /**

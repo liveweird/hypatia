@@ -12,8 +12,9 @@ audit/             audit(event, fields...): AUDIT-marked structured logs (observ
 authz/             CallerPrincipal, requireAdmin / requireSelfOrAdmin / requireSelf / requireFeatureEnabled, the typed exceptions
                    the error handler maps to 401/403/404/409/429
 auth/              login, refresh, logout, MFA by email, password reset, login/reset throttles, token blocklist
-auth/sso/          optional OIDC sign-in (SSO_ENABLED); its own bounded HTTP client lives in infra/fetch. `SsoGate` is what the flow
-                   asks at every use, `SsoProviders` what is kept of each issuer. The settings an administrator sets: `SsoSettings`
+auth/sso/          optional OIDC sign-in, set by an administrator; its own bounded HTTP client lives in infra/fetch. `SsoGate` is
+                   what the flow asks at every use (the row of the settings), `SsoOptionHint` what the sign-in page is told,
+                   `SsoProviders` what is kept of each issuer. The settings an administrator sets: `SsoSettings`
                    (limits, what a value is held to, the seals), `SsoSettingsModels`, `SsoSettingsService` (the one row),
                    `SsoStart` (what a start does), `SsoSettingsTest` (the test sign-in), `SsoSettingsRoutes`. `SsoProtocol` holds the
                    two requests of the flow that a sign-in and a test share
@@ -79,7 +80,8 @@ infra/mail/        MailGate (asked at every use), Mailer (SMTP, and the log in d
                    (`LocalizedText`, `CountedText` with the forms of Polish) and `withoutControls`
 infra/paging/      PageRequest, parsePaging, PageResponse, strict query-parameter readers
 infra/validation/  sanitizeSingleLine and friends, InvalidPayloadException, JsonShapeScan
-infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps)
+infra/concurrency/ BoundedExecution (awaitBounded), BoundedTtlStore (instance-local TTL maps), KeptHint (an answer of the sign-in
+                   page's options, kept 5 s: the one of mail and the one of single sign-on)
 infra/fetch/       OperatorHttp (endpoints the operator names only: the SSO issuer and Toadie), JudgedAddress (their address rule),
                    CappedBody, DirectSocketFactory
 ```

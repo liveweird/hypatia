@@ -132,7 +132,7 @@ class StubIdp(
 
     private val base = "https://127.0.0.1:${server.address.port}"
 
-    /** The configured issuer (`sso.issuer`): what a real tenant calls `https://<org>.okta.com/oauth2/default`. */
+    /** The issuer as the settings name it: what a real tenant calls `https://<org>.okta.com/oauth2/default`. */
     val issuer = "$base$PATH"
 
     /** [issuer] with [host] in place of 127.0.0.1: the same stub, where [host] reaches this machine. */

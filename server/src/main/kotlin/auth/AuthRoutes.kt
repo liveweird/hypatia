@@ -450,7 +450,7 @@ fun Application.configureAuthRoutes() {
                     }
                 }
                 // Only a session that held an ID token is an SSO session we can sign out of the provider; `sso` is null = none held.
-                // The seam runs under NonCancellable with a short deadline and never throws for a provider problem.
+                // The seam runs under NonCancellable, waits for the provider only shortly, and never throws for a provider problem.
                 val signOut = idToken?.let { token ->
                     call.application.attributes.getOrNull(ProviderSignOutKey)?.endSessionUrl(token) ?: ProviderSignOutResult.Unsupported
                 }

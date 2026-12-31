@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlinx.coroutines.awaitCancellation
+import kotlin.time.Duration
+import kotlinx.coroutines.delay
 
 // The SSO login harness shared by `SsoLoginTest`, `SsoSignOutTest`, `SsoUnlinkTest` and `SsoGateTest`: boot the real app against
 // an in-process [StubIdp] and play the browser (no redirect following, the attempt cookie carried by hand). Rules:
@@ -59,10 +60,9 @@ internal fun ssoNow(
     label: String = "Okta",
     allowedEmailDomains: Set<String> = emptySet(),
     autoProvision: Boolean = true,
-    postLogoutRedirectUri: String? = null,
     issuer: String = stub.issuer,
 ) = SsoNow(
-    SsoConnection(issuer, clientId, clientSecret, scopes, redirectUri, postLogoutRedirectUri),
+    SsoConnection(issuer, clientId, clientSecret, scopes, redirectUri),
     label,
     allowedEmailDomains,
     autoProvision,
@@ -73,21 +73,21 @@ internal class TestSsoGate(@Volatile var value: SsoNow?) : SsoGate {
     @Volatile
     var failure: Exception? = null
 
-    /** A gate that never answers. */
+    /** How long the gate takes to answer. */
     @Volatile
-    var hangs = false
+    var takes: Duration = Duration.ZERO
 
     val asked = AtomicInteger()
 
     override suspend fun now(): SsoNow? {
         asked.incrementAndGet()
-        if (hangs) awaitCancellation()
+        delay(takes)
         failure?.let { throw it }
         return value
     }
 }
 
-/** Boots the app with single sign-on in effect as [gate] tells it, by default fixed to [stub]; the configuration says nothing. */
+/** Boots the app with single sign-on in effect as [gate] tells it, by default fixed to [stub], in place of the stored settings. */
 internal suspend fun ApplicationTestBuilder.ssoApp(
     stub: StubIdp,
     vararg overrides: Pair<String, String>,

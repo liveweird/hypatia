@@ -104,7 +104,7 @@ class AnonymousAccessTest {
         val expectedPublic = setOf(
             "POST /api/v1/login",
             "POST /api/v1/login/mfa",
-            // SSO (behind SSO_ENABLED): the options probe, the two browser navigations and the code exchange.
+            // Single sign-on: the options probe, the two browser navigations and the code exchange.
             "GET /api/v1/login/options",
             "GET /api/v1/login/sso/start",
             "GET /api/v1/login/sso/callback",

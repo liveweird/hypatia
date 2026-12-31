@@ -83,11 +83,16 @@ class SsoSettingsTest(
     private val cookies: SsoStateCookie,
     private val seenStates: SsoSeenStates,
     private val clock: Clock,
-    private val developmentMode: Boolean,
-    private val onWarn: (String) -> Unit,
+    /**
+     * Makes a discovery and, at the callback, a key set of one request alone: the shared ones would answer for the issuer in use
+     * with what was fetched then, and a test has to show what the provider publishes now.
+     */
+    private val discovery: () -> SsoDiscovery,
     private val onFailureLog: (Throwable) -> Unit,
     /** What the limit of starts counts time by ([monotonicMillis]). */
     private val elapsedMillis: () -> Long,
+    /** A pass of [issuer] was recorded: what this instance keeps of it, and of who is offered the button, is older. */
+    private val onRecorded: (issuer: String) -> Unit,
 ) {
     private val starting = Mutex()
 
@@ -248,7 +253,10 @@ class SsoSettingsTest(
             SsoTested(test.revision, connection, test.adminId, test.adminAuthVersion, test.sessionId),
         )
         return when (record) {
-            is SsoTestRecord.Recorded -> SsoTestEnd(SsoTestOutcome.OK, host, record.inUseChanged)
+            is SsoTestRecord.Recorded -> {
+                onRecorded(connection.issuer)
+                SsoTestEnd(SsoTestOutcome.OK, host, record.inUseChanged)
+            }
             SsoTestRecord.SettingsChanged, SsoTestRecord.AddressChanged -> SsoTestEnd(SsoTestOutcome.EXPIRED, host)
             SsoTestRecord.NotAdministrator -> SsoTestEnd(SsoTestOutcome.NOT_ADMINISTRATOR, host)
         }
@@ -268,12 +276,6 @@ class SsoSettingsTest(
             SsoTestOutcome.FAILED
         }
     }
-
-    /**
-     * A discovery and, at the callback, a key set of this request alone: the shared ones would answer for the issuer in use with
-     * what was fetched then, and a test has to show what the provider publishes now.
-     */
-    private fun discovery() = SsoDiscovery(developmentMode, http, onWarn) { clock.millis() }
 
     private fun hostOf(issuer: String?): String? = try {
         issuer?.let { URI(it).host }

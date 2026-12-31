@@ -149,7 +149,8 @@ service account cannot have it (CHECK `ck_users_suggestion_mail_human`).
   application's. Resolution (`SsoAccounts`): a matching (issuer, subject) is that user, and a deleted one is refused
   (`account_deleted`) until an ADMIN releases the link; otherwise an active account with the same email is linked, except an
   ADMIN or an MFA-enabled one (`link_refused`) or one already linked to another identity (`subject_conflict`); otherwise a plain
-  `USER` with no password is created. An email from a claim is never written over a stored one. `DELETE /users/{id}/sso`
+  `USER` with no password is created where an administrator has switched on accounts at a first sign-in, and refused
+  (`account_missing`) where not. An email from a claim is never written over a stored one. `DELETE /users/{id}/sso`
   (ADMIN, registered whether or not SSO is on) clears the link under the row lock and advances `auth_version` in the same
   transaction. Order of answers: `requireAdmin`, self check `403`, uniform `404` for an unknown id, a service account or a
   deleted row without a link, `404` for an unlinked active row, `409` (`urn:hypatia:password-not-set`) for an active

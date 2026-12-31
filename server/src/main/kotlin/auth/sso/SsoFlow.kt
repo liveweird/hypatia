@@ -134,7 +134,7 @@ class SsoFlow(
         val rawIdToken = exchangeCode(code, attempt, connection)
         val token = verifier.verify(rawIdToken, attempt.nonce, connection, now.allowedEmailDomains)
         val resolved = try {
-            accounts.resolve(connection.issuer, token)
+            accounts.resolve(connection.issuer, token, now.autoProvision)
         } catch (refusal: SsoAccountRefusedException) {
             throw SsoFlowException(refusal.reason, SSO_ERROR_NOT_ALLOWED, token.email, token.subject, refusal, userId = refusal.userId)
         }
@@ -150,25 +150,32 @@ class SsoFlow(
      * The provider's end-session location for [idToken] (OIDC RP-initiated logout): `id_token_hint` plus our
      * `post_logout_redirect_uri`, no `state`. Only while single sign-on is on and the token is of the issuer in use: a token of
      * another provider is sent nowhere ([ProviderSignOutResult.Unsupported]). Never throws for a provider problem —
-     * settings or a discovery that are unreadable or too slow are [ProviderSignOutResult.Unavailable] — and never logs the
-     * token or the URL. It runs under [NonCancellable] and a [signOutDeadline]: the session is already revoked, so a client
-     * that hung up must not skip the caller's `logout` audit, and a hung IdP must not hold the logout. A hung refresh behaves
-     * like a refused one: while the last good discovery document is still servable its end-session endpoint is used
-     * ([onSignOutProblem] logs that).
+     * settings that are unreadable and a discovery that is unreadable or too slow are [ProviderSignOutResult.Unavailable] — and
+     * never logs the token or the URL. It runs under [NonCancellable]: the session is already revoked, so a client that hung up
+     * must not skip the caller's `logout` audit. The gate is asked first and bounds its own read, since no coroutine timeout goes
+     * around the database's pool; the [signOutDeadline] holds the provider step alone, so that a hung IdP does not hold the logout.
      */
     suspend fun endSessionUrl(idToken: String): ProviderSignOutResult = withContext(NonCancellable) {
-        // Set once the token is known to be of the provider in use: only then may the deadline fall back to its cached document.
-        var provider: SsoConnection? = null
+        catchingFailures(
+            {
+                val connection = gate.now()?.connection?.takeIf { issuedBy(idToken, it.issuer) }
+                if (connection == null) ProviderSignOutResult.Unsupported else providerStep(connection, idToken)
+            },
+            { cause -> unavailable(describe(cause)) },
+        )
+    }
+
+    /**
+     * The discovery and the location made of it, under the deadline. A hung refresh behaves like a refused one: while the last good
+     * discovery document is still servable its end-session endpoint is used ([onSignOutProblem] logs that).
+     */
+    private suspend fun providerStep(connection: SsoConnection, idToken: String): ProviderSignOutResult =
         withTimeoutOrNull(signOutDeadline()) {
             catchingFailures(
-                {
-                    provider = gate.now()?.connection?.takeIf { issuedBy(idToken, it.issuer) }
-                    provider?.let { providerSignOut(discovery.endpoints(it.issuer), it, idToken) } ?: ProviderSignOutResult.Unsupported
-                },
+                { providerSignOut(discovery.endpoints(connection.issuer), connection, idToken) },
                 { cause -> unavailable(describe(cause)) },
             )
-        } ?: deadlineFallback(provider, idToken)
-    }
+        } ?: deadlineFallback(connection, idToken)
 
     /** Read without verifying: a session row holds only a token that this server verified at its sign-in. */
     private fun issuedBy(idToken: String, issuer: String): Boolean = try {
@@ -177,8 +184,7 @@ class SsoFlow(
         false
     }
 
-    private fun deadlineFallback(connection: SsoConnection?, idToken: String): ProviderSignOutResult {
-        if (connection == null) return unavailable("deadline")
+    private fun deadlineFallback(connection: SsoConnection, idToken: String): ProviderSignOutResult {
         val cached = discovery.cachedEndpoints(connection.issuer) ?: return unavailable("deadline")
         onSignOutProblem("deadline", true)
         return providerSignOut(cached, connection, idToken)

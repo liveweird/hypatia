@@ -25,13 +25,8 @@ internal val SsoGateOverrideKey = AttributeKey<SsoGate>("SsoGateOverride")
 fun Application.sso(): SsoGate = attributes.getOrNull(SsoGateOverrideKey) ?: attributes[SsoGateKey]
 
 /**
- * The gate over the `sso` configuration, which does not change while the process runs; null configuration = off. Configured single
- * sign-on always creates an account at a first sign-in.
+ * The gate of the application: the row of the settings, read at every use ([SsoSettingsService.current], whose transaction is over
+ * when it answers). Nothing here sets a deadline: the read is bounded as every read is, by the pool and the database's own limits
+ * (`.claude/docs/persistence.md`), whose failures are ordinary exceptions.
  */
-internal fun configurationSsoGate(config: SsoConfig?): SsoGate {
-    val now = config?.let {
-        val connection = SsoConnection(it.issuer, it.clientId, it.clientSecret, it.scopes, it.redirectUri, it.postLogoutRedirectUri)
-        SsoNow(connection, it.label, it.allowedEmailDomains, autoProvision = true)
-    }
-    return SsoGate { now }
-}
+internal fun storedSsoGate(settings: SsoSettingsService): SsoGate = SsoGate { settings.current() }

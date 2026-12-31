@@ -22,6 +22,11 @@ internal class SsoProviders<T : Any>(private val create: (issuer: String) -> T) 
         }
     }
 
+    /** Drops the entry of [issuer], so that the next question of it makes an empty one. */
+    fun forget(issuer: String) {
+        synchronized(byIssuer) { byIssuer.remove(issuer) }
+    }
+
     /** The entry of [issuer] where there is one; asking makes none and so drops none. */
     fun find(issuer: String): T? = synchronized(byIssuer) { byIssuer[issuer] }
 }

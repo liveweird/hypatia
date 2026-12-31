@@ -8,7 +8,6 @@ import ch.nokillswit.auth.SSO_RATE_LIMIT
 import ch.nokillswit.auth.authResponse
 import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.UnauthorizedException
-import ch.nokillswit.infra.catchingFailures
 import ch.nokillswit.infra.fetch.OperatorHttp
 import ch.nokillswit.infra.mail.MailEnabledHintKey
 import ch.nokillswit.infra.mail.mail
@@ -90,38 +89,28 @@ class SsoAttemptCookie(private val production: Boolean) {
 
 /**
  * OIDC sign-in (`.claude/docs/security.md` "SSO login (OIDC)"), registered after `configureAuthRoutes` (which owns the
- * `sso` rate-limit bucket). All four routes are ALWAYS registered and ask the gate ([sso]) at each use: while single sign-on is off,
- * `GET /api/v1/login/options` answers `{"sso":null}`, start is `404`, the callback redirects with `failed` and the exchange is the
- * uniform `401`. The callback of a test sign-in ([SsoSettingsTest], told by its cookie) alone does not ask the gate. The gate
- * answers from the `sso` configuration: with `sso.enabled=true`, a missing or unsafe one refuses to start (a [SsoConfigException]).
+ * `sso` rate-limit bucket). All four routes are ALWAYS registered. Start, callback and exchange ask the gate ([sso]) at each use:
+ * while single sign-on is off, start is `404`, the callback redirects with `failed` and the exchange is the uniform `401`;
+ * `GET /api/v1/login/options` answers `{"sso":null}` from a hint of it ([SsoOptionHint]). The callback of a test sign-in
+ * ([SsoSettingsTest], told by its cookie) alone does not ask the gate. The gate answers from the single sign-on settings that an
+ * administrator sets ([storedSsoGate]).
  */
 fun Application.configureSso() {
-    val config = SsoConfig.fromConfig(environment.config, developmentMode)
-    attributes.put(SsoGateKey, configurationSsoGate(config))
-    if (config == null) {
-        log.info("SSO login disabled (sso.enabled=false)")
-    } else {
-        log.info("SSO login enabled ({})", config)
-        config.bootWarnings().forEach { log.warn(it) }
-    }
+    val settings = attributes[SsoSettingsServiceKey]
+    attributes.put(SsoGateKey, storedSsoGate(settings))
+    val ssoHint = SsoOptionHint { attributes.getOrNull(SsoHintClockKey)?.invoke() ?: System.nanoTime() }
+    attributes.put(SsoHintKey, ssoHint)
     val mailHint = attributes[MailEnabledHintKey]
     // Setup also covers a rate-limit rejection before any handler runs (the password-reset idiom): none of these
     // responses may ever be cached — they carry codes, redirects and the sign-in options.
     intercept(ApplicationCallPipeline.Setup) {
         if (call.request.normalizedPath() in NO_STORE_PATHS) call.response.header("Cache-Control", "no-store")
     }
-    // Outside the `sso` bucket on purpose: a cheap answer (whether mail is sent is read at most once in 5 s, `MailEnabledHint`), and
-    // many people signing in behind one NAT must never lose the SSO button to a 429 (the `/healthz` posture).
+    // Outside the `sso` bucket on purpose: a cheap answer (both settings are read at most once in 5 s, `KeptHint`), and many people
+    // signing in behind one NAT must never lose the SSO button to a 429 (the `/healthz` posture).
     routing {
         get(LOGIN_OPTIONS_PATH) {
-            // The sign-in page never fails over this: settings that cannot be read offer no button.
-            val offered = catchingFailures({ call.application.sso().now()?.let { SsoOption(it.label) } }) { cause ->
-                call.application.log.warn(
-                    "The single sign-on settings could not be read for the sign-in page ({})",
-                    cause.javaClass.simpleName,
-                )
-                null
-            }
+            val offered = ssoHint.option(call.application.sso())
             call.respond(HttpStatusCode.OK, LoginOptionsResponse(offered, mailHint.enabled(call.application.mail())))
         }
     }
@@ -138,11 +127,12 @@ fun Application.configureSso() {
     val cookie = SsoAttemptCookie(production = !developmentMode)
     val discovery = SsoDiscovery(developmentMode, httpProvider, onWarn = { log.warn(it) }) { clock.millis() }
     val handoffs = SsoHandoffs(clock = { clock.millis() })
+    val verifier = IdTokenVerifier(discovery, httpProvider, clock)
     val flow = SsoFlow(
         gate = { sso().now() },
         http = httpProvider,
         discovery = discovery,
-        verifier = IdTokenVerifier(discovery, httpProvider, clock),
+        verifier = verifier,
         cookies = cookies,
         seenStates = seenStates,
         handoffs = handoffs,
@@ -164,17 +154,22 @@ fun Application.configureSso() {
     // The test sign-in calls through a pool of its own; resolved on first use, as the client of the sign-in is.
     val testHttp by lazy { attributes.getOrNull(SsoTestHttpKey) ?: OperatorHttp.forSsoTest(developmentMode) }
     val settingsTest = SsoSettingsTest(
-        settings = attributes[SsoSettingsServiceKey],
+        settings = settings,
         account = users::read,
         sessionActive = sessions::isActive,
         http = { testHttp },
         cookies = cookies,
         seenStates = seenStates,
         clock = clock,
-        developmentMode = developmentMode,
-        onWarn = { log.warn(it) },
+        discovery = { SsoDiscovery(developmentMode, { testHttp }, onWarn = { log.warn(it) }) { clock.millis() } },
         onFailureLog = { cause -> log.warn("A test of single sign-on failed unexpectedly ({})", cause.javaClass.name) },
         elapsedMillis = { attributes.getOrNull(SsoTestTimeKey)?.invoke() ?: monotonicMillis() },
+        // The test read the provider anew: the shared copies may be up to an hour older (security.md "SSO login (OIDC)").
+        onRecorded = { issuer ->
+            discovery.forget(issuer)
+            verifier.forget(issuer)
+            ssoHint.forget()
+        },
     )
     // For the route that starts a test, which is the administrators' (`SsoSettingsRoutes.kt`).
     attributes.put(SsoSettingsTestKey, settingsTest)

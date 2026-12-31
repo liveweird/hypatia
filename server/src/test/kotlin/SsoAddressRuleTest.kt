@@ -1,5 +1,8 @@
 package ch.nokillswit
 
+import ch.nokillswit.auth.sso.SsoConnection
+import ch.nokillswit.auth.sso.SsoGateOverrideKey
+import ch.nokillswit.auth.sso.SsoNow
 import ch.nokillswit.infra.fetch.OperatorHttp
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
@@ -150,7 +153,7 @@ class SsoAddressRuleTest {
     }
 
     @Test
-    fun `a configured issuer gets the same rule from the client of production`() {
+    fun `the client that the application builds applies the rule`() {
         val hits = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
@@ -165,13 +168,10 @@ class SsoAddressRuleTest {
             assertEquals(404, runBlocking { OperatorHttp(allowHttp = true).getJson(issuer) }.status)
             hits.set(0)
             testApplication {
-                configureApp(
-                    "sso.enabled" to "true",
-                    "sso.issuer" to issuer,
-                    "sso.clientId" to "hypatia",
-                    "sso.clientSecret" to "a-secret",
-                    "sso.redirectUri" to REDIRECT_URI,
-                )
+                configureApp()
+                val connection = SsoConnection(issuer, "hypatia", "a-secret", "openid", REDIRECT_URI)
+                val now = SsoNow(connection, "Okta", emptySet(), autoProvision = false)
+                application { attributes.put(SsoGateOverrideKey, TestSsoGate(now)) }
                 // No client of a test is published, so this is the one that the application builds.
                 startApplication()
 

@@ -29,7 +29,7 @@ sealed interface ProviderSignOutResult {
         override val auditWire = "unsupported"
     }
 
-    /** Discovery could not be read right now: local sign-out only. */
+    /** The settings or the discovery could not be read right now: local sign-out only. */
     data object Unavailable : ProviderSignOutResult {
         override val auditWire = "unavailable"
     }

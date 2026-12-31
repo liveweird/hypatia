@@ -7,9 +7,9 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /*
- * What the single sign-on settings are made of and what they are held to, whether they are configuration (`SsoConfig`) or the row of
- * `sso_settings`, and what the two stored client secrets are sealed with. A `...Problem` function answers with what is wrong, as words
- * that follow the name of what holds the value, or null. Nothing here quotes a value.
+ * What the single sign-on settings (the row of `sso_settings`) are made of and what they are held to, and what the two stored client
+ * secrets are sealed with. A `...Problem` function answers with what is wrong, as words that follow the name of what holds the value,
+ * or null. Nothing here quotes a value.
  */
 
 internal const val DEFAULT_SSO_LABEL = "Okta"

@@ -3,8 +3,14 @@ package ch.nokillswit.auth.sso
 import ch.nokillswit.infra.fetch.OperatorHttp
 import io.ktor.http.URLBuilder
 
-// The two requests of the authorization code flow, the same for a sign-in (`SsoFlow`) and for a test of the settings
-// (`SsoSettingsTest`), so that what a test proves is what people then sign in with.
+// The paths of the flow, and the two requests of the authorization code flow, the same for a sign-in (`SsoFlow`) and for a test of
+// the settings (`SsoSettingsTest`), so that what a test proves is what people then sign in with.
+
+internal const val SSO_PATH_PREFIX = "/api/v1/login/sso"
+internal const val SSO_START_PATH = "$SSO_PATH_PREFIX/start"
+internal const val SSO_CALLBACK_PATH = "$SSO_PATH_PREFIX/callback"
+internal const val SSO_EXCHANGE_PATH = "$SSO_PATH_PREFIX/exchange"
+internal const val LOGIN_OPTIONS_PATH = "/api/v1/login/options"
 
 /** The IdP location for [attempt]: code flow, query response mode, PKCE S256, the scopes of [connection]. */
 internal fun ssoAuthorizationUrl(authorizationEndpoint: String, attempt: SsoAttempt, connection: SsoConnection): String =

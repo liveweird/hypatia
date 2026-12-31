@@ -199,7 +199,8 @@ class UserService(private val database: R2dbcDatabase) {
      * version, which then fails the exchange. Otherwise the ACTIVE human
      * account with the same canonical email is locked (FOR UPDATE, like [lockedUser]) and linked, unless it is an
      * ADMIN or has MFA enabled (an IdP-asserted email never silently takes over an admin or replaces a second
-     * factor) or is already linked to a different identity. No match is [SsoLookup.Unknown]: the caller creates.
+     * factor) or is already linked to a different identity. No match is [SsoLookup.Unknown]: the caller
+     * creates an account or refuses.
      */
     suspend fun resolveSsoIdentity(issuer: String, subject: String, email: String): SsoLookup = suspendTransaction(database) {
         val identity = Users.selectAll()

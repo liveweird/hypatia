@@ -2733,13 +2733,13 @@ paths:
       operationId: getLoginOptions
       summary: What the sign-in page may offer besides the password form
       description: |
-        Public. Always registered, so a deployment with single sign-on disabled
-        (`SSO_ENABLED=false`, the default) answers `{"sso": null, ...}` instead of `404`. With SSO
-        enabled, `sso.label` is the provider name for the "Sign in with ..." button
-        (`SSO_LABEL`, default `Okta`). `mailEnabled` says whether the deployment sends mail at all, for what is offered only
-        where mail can go out; it is a hint, at most 5 s old (a save of the mail settings counts at once on the instance that took
-        it). Never cached (`Cache-Control: no-store`); deliberately outside the SSO rate-limit bucket, since the answer costs
-        at most one read of the settings in 5 s.
+        Public. Always registered: while single sign-on is off (as it is until an administrator switches it on in its settings)
+        it answers `{"sso": null, ...}` instead of `404`. While it is on, `sso.label` is the provider name for the
+        "Sign in with ..." button, as an administrator set it. `mailEnabled` says whether the deployment sends mail at all, for
+        what is offered only where mail can go out. Both are hints, at most 5 s old: a save of either settings, and a passed test
+        sign-in, count at once on the instance that took them, and settings that cannot be read give the last answer, or
+        `null` and `false`. Never cached (`Cache-Control: no-store`); deliberately outside the SSO rate-limit bucket, since the
+        answer costs at most one read of each settings in 5 s.
       security: []
       responses:
         '200':
@@ -2756,7 +2756,7 @@ paths:
       operationId: startSsoLogin
       summary: Begin an OIDC sign-in (browser navigation)
       description: |
-        `404` while single sign-on is off (`SSO_ENABLED=false`, the default). A top-level browser
+        `404` while single sign-on is off, which is judged from the settings at every request. A top-level browser
         navigation, not an XHR: it sets the signed, HttpOnly, `SameSite=Lax` attempt cookie
         (`__Host-hypatia_sso`, `Secure`, `Path=/`, no `Domain` in production; `hypatia_sso` over
         plain http in development; ten minutes) and answers `302` to the identity
@@ -2782,12 +2782,14 @@ paths:
       operationId: completeSsoLogin
       summary: The identity provider's redirect target (browser navigation)
       description: |
-        The registered redirect URI.
+        The redirect URI that is registered at the provider: the public address of the mail settings plus this path, as it was at
+        the last test sign-in that passed.
         EVERY outcome is a `302`, including a throttled request: success redirects to
         `/login/sso#code=<one-time code>` (the code travels in the fragment, so it reaches
         neither server logs nor a Referer), and every failure redirects to
         `/login#sso_error=<cancelled|expired|failed|not_allowed>`; the precise reason goes to
-        the audit trail only. The attempt cookie is kept on success (the exchange needs it) and
+        the audit trail only. A person without an account is `not_allowed` too while accounts are not created at a first sign-in
+        (`autoProvision` of the settings). The attempt cookie is kept on success (the exchange needs it) and
         cleared on failure. While single sign-on is off every callback of a sign-in ends at `failed`. An attempt that
         began with another issuer, client ID, scopes or redirect address than those in use now ends at
         `expired`; a new client secret disturbs no attempt.
@@ -2922,7 +2924,7 @@ paths:
         provider location the client should navigate to so the provider's own session ends too
         (`Cache-Control: no-store`; the URL carries the ID token as `id_token_hint`, so it is
         never logged or cached). Every other logout — a password session, a provider without
-        an end-session endpoint, a discovery document that cannot be read right now, an ID token
+        an end-session endpoint, settings or a discovery document that cannot be read right now, an ID token
         that was not retained, single sign-on switched off, an ID token of another issuer than the
         one in use (it is sent nowhere) — answers `204`, exactly as before.
       requestBody:
@@ -3330,8 +3332,9 @@ paths:
         account keeps its link and so keeps refusing that identity at sign-in (`account_deleted`
         in the `login.sso_failure` audit event, which carries the row's `userId`); unlinking it
         releases the identity, which then signs in under the ordinary rule: it links to an
-        active same-email account if one exists, otherwise a new account is created. A deleted
-        row without a link, and a service account (never linked), are a plain `404`.
+        active same-email account if one exists; otherwise a new account is created where the
+        single sign-on settings create accounts at a first sign-in, and the person is refused
+        where they do not. A deleted row without a link, and a service account (never linked), are a plain `404`.
 
         Unlinking YOUR OWN identity is a `403`, decided before any lookup. The route is available
         whether or not SSO is currently enabled. Audited as `user.sso_unlinked`.
@@ -6387,7 +6390,7 @@ components:
           type: object
           nullable: true
           required: [label]
-          description: The single sign-on option; null when SSO is disabled on this deployment.
+          description: The single sign-on option; null while single sign-on is off.
           properties:
             label:
               type: string

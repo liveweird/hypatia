@@ -124,13 +124,14 @@ class SsoSignOutTest {
     }
 
     @Test
-    fun `the post-logout redirect URI is configurable`() = testApplication {
+    fun `the post-logout redirect URI is the login page at the origin of the redirect address in use`() = testApplication {
         StubIdp().use { stub ->
             advertise(stub)
-            ssoApp(stub, gate = TestSsoGate(ssoNow(stub, postLogoutRedirectUri = "http://localhost:8092/signed-out")))
+            val redirect = "https://hypatia.example.com:8443/api/v1/login/sso/callback"
+            ssoApp(stub, gate = TestSsoGate(ssoNow(stub, redirectUri = redirect)))
             val session = browser().signInAndExchange(stub)
             val url = jsonClient().logout(session).body<LogoutResponse>().endSessionUrl
-            assertEquals("http://localhost:8092/signed-out", StubIdp.queryOf(url)["post_logout_redirect_uri"])
+            assertEquals("https://hypatia.example.com:8443/login", StubIdp.queryOf(url)["post_logout_redirect_uri"])
         }
     }
 

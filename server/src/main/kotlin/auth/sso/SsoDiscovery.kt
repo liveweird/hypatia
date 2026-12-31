@@ -25,14 +25,14 @@ val SsoHttpKey = AttributeKey<OperatorHttp>("SsoHttp")
 val SsoTestHttpKey = AttributeKey<OperatorHttp>("SsoTestHttp")
 
 /**
- * A failure talking to the configured issuer (transport error, non-200 discovery/JWKS, a malformed or
+ * A failure talking to the issuer (transport error, non-200 discovery/JWKS, a malformed or
  * mismatching document). Maps to the audit reason `idp_unavailable` and the `failed` redirect; the message
  * never carries a URL, a body or a credential.
  */
 class SsoUpstreamException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
- * The endpoints the flow uses, already validated against the configured scheme rule. [endSessionEndpoint] is the one OPTIONAL
+ * The endpoints the flow uses, already validated against the scheme rule. [endSessionEndpoint] is the one OPTIONAL
  * member (OIDC RP-initiated logout): absent, or present but failing the scheme rule, it is null and provider sign-out is
  * simply unavailable — it never fails a login.
  */
@@ -65,6 +65,9 @@ class SsoDiscovery(
 
     suspend fun endpoints(issuer: String): SsoEndpoints = caches.of(issuer).get()
 
+    /** Drops what is kept of [issuer]: the next question fetches it anew. */
+    fun forget(issuer: String) = caches.forget(issuer)
+
     /** The last good document while it is still servable (TTL plus the staleness bound), without any network call. */
     fun cachedEndpoints(issuer: String): SsoEndpoints? = caches.find(issuer)?.peekUsable()
 
@@ -73,7 +76,7 @@ class SsoDiscovery(
         val response = http().getJson(url)
         if (response.status != 200) throw SsoUpstreamException("Discovery answered status ${response.status}")
         val document = parseObject(response.body) ?: throw SsoUpstreamException("Discovery document is not a JSON object")
-        if (document.string("issuer") != issuer) throw SsoUpstreamException("Discovery issuer does not match the configured issuer")
+        if (document.string("issuer") != issuer) throw SsoUpstreamException("Discovery issuer does not match the issuer of the settings")
         return SsoEndpoints(
             authorizationEndpoint = endpoint(document, "authorization_endpoint"),
             tokenEndpoint = endpoint(document, "token_endpoint"),

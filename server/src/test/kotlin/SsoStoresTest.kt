@@ -159,7 +159,19 @@ class SsoStoresTest {
         SsoAccounts({ _, _, _ -> SsoLookup.Unknown }, creator)
 
     private fun resolve(accounts: SsoAccounts, email: String = "ada.lovelace@example.test", name: String?) =
-        runBlocking { accounts.resolve("https://idp.test", VerifiedIdToken("sub-1", email, name)) }
+        runBlocking { accounts.resolve("https://idp.test", VerifiedIdToken("sub-1", email, name), autoProvision = true) }
+
+    @Test
+    fun `without automatic accounts an unknown identity is account_missing, and nothing is created`() {
+        val created = mutableListOf<User>()
+        for (email in listOf("ada.lovelace@example.test", "integration-client-1@hypatia.invalid")) {
+            val refusal = assertFailsWith<SsoAccountRefusedException> {
+                runBlocking { accounts(created).resolve("https://idp.test", VerifiedIdToken("sub-1", email, null), autoProvision = false) }
+            }
+            assertEquals("account_missing", refusal.reason)
+        }
+        assertEquals(emptyList(), created)
+    }
 
     @Test
     fun `a created account is a passwordless USER named from the claim, or the email local part`() {

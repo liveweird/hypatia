@@ -61,6 +61,9 @@ class IdTokenVerifier(
 
     private val keySets = SsoProviders { issuer -> StaleServingCache(JWKS_TTL_MILLIS, clock = clock::millis) { fetchJwks(issuer) } }
 
+    /** Drops the key set kept of [issuer]: the next token of it is checked against one fetched anew. */
+    fun forget(issuer: String) = keySets.forget(issuer)
+
     suspend fun verify(
         idToken: String,
         expectedNonce: String,

@@ -12,11 +12,12 @@ class SsoConnection(
     /** Space-separated scope tokens. */
     val scopes: String,
     val redirectUri: String,
-    /** The `sso.postLogoutRedirectUri` of the configuration; the stored settings have none. */
-    private val configuredPostLogoutRedirectUri: String? = null,
 ) {
-    /** Where the provider sends the browser after ending its session. */
-    val postLogoutRedirectUri: String get() = configuredPostLogoutRedirectUri ?: ssoPostLogoutRedirectUri(redirectUri)
+    /**
+     * Where the provider sends the browser after ending its session (`post_logout_redirect_uri`): the origin of [redirectUri] plus
+     * `/login`. It has to be registered at the provider as a sign-out redirect address.
+     */
+    val postLogoutRedirectUri: String get() = ssoPostLogoutRedirectUri(redirectUri)
 
     override fun toString(): String = "SsoConnection(clientSecret=***)"
 }

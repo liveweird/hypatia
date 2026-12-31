@@ -147,6 +147,37 @@ class SsoLoginTest {
     }
 
     @Test
+    fun `without automatic accounts nobody new gets one, a matching email links and an earlier account signs in`() = testApplication {
+        StubIdp().use { stub ->
+            val gate = TestSsoGate(ssoNow(stub))
+            ssoApp(stub, gate = gate)
+            val browser = browser()
+            // Made at its first sign-in, while accounts were made so.
+            val earlier = mapOf("email" to uniqueEmail("sso-earlier"), "sub" to "sub-${UUID.randomUUID()}")
+            val made = browser.signInAndExchange(stub, earlier)
+            gate.value = ssoNow(stub, autoProvision = false)
+
+            val stranger = uniqueEmail("sso-stranger")
+            withAuditCapture { audit ->
+                val result = browser.signIn(stub, mapOf("email" to stranger))
+                browser.assertRefused(result, "not_allowed")
+                val failure = assertNotNull(failureOf(audit, "account_missing"))
+                assertTrue(failure.hasKeyValue("email", stranger))
+                assertTrue(audit.events.none { it.message == "user.created" })
+            }
+            assertNull(TestUsers.service.findWithIdByEmail(stranger))
+
+            assertEquals(made.userId, browser.signInAndExchange(stub, earlier).userId)
+            val email = uniqueEmail("sso-match")
+            val id = TestUsers.seed(email = email, password = "password-1234", role = UserRole.USER)
+            withAuditCapture { audit ->
+                assertEquals(id, browser.signInAndExchange(stub, mapOf("email" to email)).userId)
+                assertNotNull(audit.events.firstOrNull { it.message == "user.sso_linked" })
+            }
+        }
+    }
+
+    @Test
     fun `an SSO sign-in skips email MFA even for an account an admin later enabled it on`() = testApplication {
         StubIdp().use { stub ->
             ssoApp(stub)
@@ -748,7 +779,8 @@ class SsoLoginTest {
             winner = TestUsers.seedPasswordless(email, issuer = issuer, subject = subject)
             TestUsers.service.create(user)
         }
-        val resolved = accounts.resolve(issuer, ch.nokillswit.auth.sso.VerifiedIdToken(subject, email, "Name"))
+        val token = ch.nokillswit.auth.sso.VerifiedIdToken(subject, email, "Name")
+        val resolved = accounts.resolve(issuer, token, autoProvision = true)
         assertEquals(winner, resolved.userId)
         assertEquals(ch.nokillswit.auth.sso.SsoOutcome.EXISTING, resolved.outcome)
         assertEquals(1, inserts.get(), "the retry finds the winner instead of inserting again")
@@ -759,7 +791,7 @@ class SsoLoginTest {
         usePostgresTestcontainer()
         val token = ch.nokillswit.auth.sso.VerifiedIdToken("sub-1", uniqueEmail("sso-fail"), null)
         val boom = ch.nokillswit.auth.sso.SsoAccounts(TestUsers.service::resolveSsoIdentity) { error("database is on fire") }
-        val failure = runCatching { boom.resolve("https://idp.test/x", token) }.exceptionOrNull()
+        val failure = runCatching { boom.resolve("https://idp.test/x", token, autoProvision = true) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
 
         val email = uniqueEmail("sso-dup")
@@ -770,7 +802,8 @@ class SsoLoginTest {
             calls.incrementAndGet()
             TestUsers.service.create(user)
         }
-        val duplicate = runCatching { stuck.resolve("https://idp.test/x", ch.nokillswit.auth.sso.VerifiedIdToken("sub-2", email, null)) }
+        val again = ch.nokillswit.auth.sso.VerifiedIdToken("sub-2", email, null)
+        val duplicate = runCatching { stuck.resolve("https://idp.test/x", again, autoProvision = true) }
         assertTrue(duplicate.isFailure)
         assertEquals(2, calls.get())
     }

@@ -285,24 +285,3 @@ telemetry:
   sampleIntervalSeconds: "$TELEMETRY_SAMPLE_INTERVAL_SECONDS:300"
   # How often the catalog's sizes and row counts are measured (900..86400).
   storageIntervalSeconds: "$TELEMETRY_STORAGE_INTERVAL_SECONDS:3600"
-
-# OIDC single sign-on (auth/sso/, `.claude/docs/security.md` "SSO login (OIDC)"): authorization code + PKCE S256, confidential client.
-# OFF by default — the flow routes refuse and GET /api/v1/login/options answers {"sso":null}. When enabled the app REFUSES to
-# start without an issuer, client id, client secret and a redirect URI; in production the issuer
-# and redirect URI must be https. The client secret is never logged.
-sso:
-  enabled: "$SSO_ENABLED:false"
-  # The sign-in button's provider name (the SPA shows "Sign in with <label>").
-  label: "$SSO_LABEL:Okta"
-  # The OIDC issuer URL, e.g. https://<org>.okta.com/oauth2/default; its discovery document's `issuer` must equal it exactly.
-  issuer: "$SSO_ISSUER:"
-  clientId: "$SSO_CLIENT_ID:"
-  clientSecret: "$SSO_CLIENT_SECRET:"
-  # Required with SSO on: <the app's public address>/api/v1/login/sso/callback, exactly as registered at the IdP.
-  redirectUri: "$SSO_REDIRECT_URI:"
-  # Where the provider returns the browser after "sign out of Okta too" (RP-initiated logout). Blank = the redirect URI's origin + /login.
-  # Must be registered at the IdP as a sign-out redirect URI. Only used when the provider's discovery advertises an end_session_endpoint.
-  postLogoutRedirectUri: "$SSO_POST_LOGOUT_REDIRECT_URI:"
-  scopes: "$SSO_SCOPES:openid email profile"
-  # Comma-separated email domains admitted for linking AND account creation; blank = any verified email.
-  allowedEmailDomains: "$SSO_ALLOWED_EMAIL_DOMAINS:"

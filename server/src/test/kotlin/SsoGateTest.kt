@@ -3,7 +3,7 @@ package ch.nokillswit
 import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.auth.LogoutResponse
 import ch.nokillswit.auth.sso.LoginOptionsResponse
-import ch.nokillswit.auth.sso.SsoHttpKey
+import ch.nokillswit.auth.sso.SsoHintClockKey
 import ch.nokillswit.auth.sso.SsoSignOutDeadlineKey
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
@@ -17,6 +17,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.setCookie
 import io.ktor.server.application.log
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +27,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val OPTIONS = "/api/v1/login/options"
+private const val HINT_KEPT_NANOS = 5_000_000_000L
 
 /**
  * The settings of single sign-on are asked of the gate at every use (`SsoGate`): what a change of them, a switch-off or a gate that
@@ -43,37 +45,6 @@ class SsoGateTest {
     private fun LogCapture.signOutOf(session: LoginResponse): String? = events
         .single { it.message == "logout" && it.hasKeyValue("userId", session.userId.toLong()) }
         .keyValuePairs.orEmpty().firstOrNull { it.key == "sso" }?.value?.toString()
-
-    @Test
-    fun `the gate over the configuration signs in with every configured value`() = testApplication {
-        StubIdp().use { stub ->
-            advertiseSignOut(stub)
-            configureApp(
-                "sso.enabled" to "true",
-                "sso.label" to "Configured ID",
-                "sso.issuer" to stub.issuer,
-                "sso.clientId" to stub.clientId,
-                "sso.clientSecret" to stub.clientSecret,
-                "sso.redirectUri" to REDIRECT_URI,
-                "sso.postLogoutRedirectUri" to "http://localhost:8092/signed-out",
-                "sso.scopes" to "openid email",
-                "sso.allowedEmailDomains" to "allowed.test",
-            )
-            application { attributes.put(SsoHttpKey, stub.http()) }
-            startApplication()
-            val browser = browser()
-
-            assertEquals("Configured ID", browser.get(OPTIONS).body<LoginOptionsResponse>().sso?.label)
-            val query = StubIdp.queryOf(browser.start().location)
-            assertEquals("openid email", query["scope"])
-            assertEquals(REDIRECT_URI, query["redirect_uri"])
-            browser.assertRefused(browser.signIn(stub, mapOf("email" to "someone@other.test")), "not_allowed")
-
-            val session = browser.signInAndExchange(stub, mapOf("email" to "${UUID.randomUUID()}@allowed.test"))
-            val url = jsonClient().logout(session).body<LogoutResponse>().endSessionUrl
-            assertEquals("http://localhost:8092/signed-out", StubIdp.queryOf(url)["post_logout_redirect_uri"])
-        }
-    }
 
     @Test
     fun `each request asks the gate once`() = testApplication {
@@ -146,7 +117,7 @@ class SsoGateTest {
             val gate = TestSsoGate(ssoNow(stub, clientSecret = "the-old-secret"))
             ssoApp(stub, gate = gate)
             val browser = browser()
-            // An account that exists: with automatic accounts off nobody else would be let in once the flow reads that switch.
+            // An account that exists: with automatic accounts off nobody else would be let in.
             val email = "${UUID.randomUUID()}@allowed.test"
             val id = TestUsers.seed(email = email, password = "password-1234", role = UserRole.USER)
             val attempt = browser.start()
@@ -270,18 +241,46 @@ class SsoGateTest {
     }
 
     @Test
-    fun `a gate that hangs does not hold a sign-out past its deadline`() = testApplication {
+    fun `the deadline of a sign-out is the provider step's, a slow gate is waited for`() = testApplication {
         StubIdp().use { stub ->
             advertiseSignOut(stub)
             val gate = TestSsoGate(ssoNow(stub))
             ssoApp(stub, gate = gate)
-            application.attributes.put(SsoSignOutDeadlineKey, 300.milliseconds)
+            application.attributes.put(SsoSignOutDeadlineKey, 200.milliseconds)
             val session = browser().signInAndExchange(stub)
-            gate.hangs = true
-            withAuditCapture { audit ->
-                assertEquals(HttpStatusCode.NoContent, jsonClient().logout(session).status)
-                assertEquals("unavailable", audit.signOutOf(session))
-            }
+            // What bounds the gate is the gate's own (`SsoGate`): for the stored one, the limits of the database.
+            gate.takes = 600.milliseconds
+            val url = jsonClient().logout(session).body<LogoutResponse>().endSessionUrl
+            assertTrue(url.startsWith("${stub.issuer}/v1/logout?"), url)
+        }
+    }
+
+    @Test
+    fun `the button is a hint kept five seconds, while every decision asks the gate`() = testApplication {
+        StubIdp().use { stub ->
+            val gate = TestSsoGate(ssoNow(stub, label = "Acme ID"))
+            val clock = AtomicLong()
+            application { attributes.put(SsoHintClockKey) { clock.get() } }
+            ssoApp(stub, gate = gate)
+            val browser = browser()
+            suspend fun button() = browser.get(OPTIONS).body<LoginOptionsResponse>().sso?.label
+
+            assertEquals("Acme ID", button())
+            val asked = gate.asked.get()
+            gate.value = null
+            clock.set(HINT_KEPT_NANOS - 1)
+            assertEquals("Acme ID", button(), "kept")
+            assertEquals(asked, gate.asked.get())
+            assertEquals(HttpStatusCode.NotFound, browser.get(START).status, "a start never goes by the hint")
+            clock.set(HINT_KEPT_NANOS)
+            assertNull(button())
+
+            gate.value = ssoNow(stub, label = "Back")
+            clock.set(HINT_KEPT_NANOS * 2)
+            assertEquals("Back", button())
+            gate.failure = IllegalStateException("away")
+            clock.set(HINT_KEPT_NANOS * 3)
+            assertEquals("Back", button(), "a read that fails gives the last answer")
         }
     }
 

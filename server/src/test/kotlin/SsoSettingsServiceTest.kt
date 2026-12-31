@@ -9,10 +9,12 @@ import ch.nokillswit.auth.sso.SsoSettingsChanged
 import ch.nokillswit.auth.sso.SsoSettingsRequest
 import ch.nokillswit.auth.sso.SsoSettingsService
 import ch.nokillswit.auth.sso.SsoSettingsServiceKey
+import ch.nokillswit.auth.sso.SsoStanding
 import ch.nokillswit.auth.sso.SsoTestRecord
 import ch.nokillswit.auth.sso.SsoTested
 import ch.nokillswit.auth.sso.ssoInUseSeal
 import ch.nokillswit.auth.sso.ssoSecretSeal
+import ch.nokillswit.auth.sso.storedSsoGate
 import ch.nokillswit.authz.DatabaseBusyException
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.mail.MailSettingsRequest
@@ -454,6 +456,97 @@ class SsoSettingsServiceTest {
         }
         ScheduledCopyDatabase.sql("UPDATE sso_settings SET client_id = 'other-client'")
         assertTrue(development.state().clientSecretUnreadable, "the form's secret belongs to the client ID it was entered with")
+    }
+
+    @Test
+    fun `a second gate over the same database follows a save and a passed test`() = runBlocking<Unit> {
+        // Two instances: each has a service and a gate of its own, and nothing of the row is kept by either.
+        val first = storedSsoGate(development)
+        val second = storedSsoGate(SsoSettingsService(ScheduledCopyDatabase.database, cipher, developmentMode = true))
+        assertNull(second.now())
+
+        development.savedAndTested()
+        assertNull(second.now(), "passed, and not switched on")
+        development.saveSso(clientSecret = null, enabled = true)
+        assertEquals("Acme", assertNotNull(second.now()).label)
+        assertEquals("Acme", assertNotNull(first.now()).label)
+
+        development.saveSso(
+            clientSecret = null, label = "Renamed", domains = listOf("example.com"), autoProvision = true, enabled = true,
+        )
+        val now = assertNotNull(second.now())
+        assertEquals("Renamed", now.label)
+        assertEquals(setOf("example.com"), now.allowedEmailDomains)
+        assertTrue(now.autoProvision)
+
+        val admin = account()
+        development.recordTest(testBy(admin, connection(secret = OTHER_SECRET)))
+        assertEquals(OTHER_SECRET, assertNotNull(second.now()).connection.clientSecret)
+
+        development.saveSso(clientSecret = null, enabled = false)
+        assertNull(second.now())
+    }
+
+    @Test
+    fun `how single sign-on stands is told as the gate judges it`() = runBlocking<Unit> {
+        assertEquals(SsoStanding.Off, development.standing())
+        val plain = "http://idp.sso.test/realms/a"
+        val admin = account()
+        development.saveSso(issuer = plain)
+        development.recordTest(testBy(admin, connection(issuer = plain)))
+        assertEquals(SsoStanding.Off, development.standing(), "passed, and not switched on")
+        development.saveSso(issuer = plain, clientSecret = null, enabled = true)
+
+        val on = assertIs<SsoStanding.InEffect>(development.standing())
+        assertEquals("idp.sso.test", on.issuerHost)
+        assertFalse(on.autoProvision || on.domainsRestricted)
+        assertFalse(assertIs<SsoStanding.NotInEffect>(production.standing()).secretUnreadable, "http outside development")
+        ScheduledCopyDatabase.sql("UPDATE sso_settings SET used_client_secret_enc = 'not an envelope'")
+        assertTrue(assertIs<SsoStanding.NotInEffect>(development.standing()).secretUnreadable)
+    }
+
+    @Test
+    fun `a start says in one line whether single sign-on is in effect, and an unreadable secret once`() {
+        val key = strongEncryptionKey()
+        fun startSaying(
+            encryptionKey: String = key,
+            after: suspend (SsoSettingsService) -> Unit = {},
+        ): List<Pair<String, ch.qos.logback.classic.Level>> {
+            var said = emptyList<Pair<String, ch.qos.logback.classic.Level>>()
+            testApplication {
+                val log = LogCapture(org.slf4j.Logger.ROOT_LOGGER_NAME)
+                try {
+                    startedWith("security.encryption.key" to encryptionKey)
+                    said = log.events.map { it.formattedMessage to it.level }
+                        .filter { (line, _) -> "single sign-on" in line.lowercase() && "test of" !in line }
+                    after(application.attributes[SsoSettingsServiceKey])
+                } finally {
+                    log.detach()
+                }
+            }
+            return said
+        }
+        val info = ch.qos.logback.classic.Level.INFO
+        val warn = ch.qos.logback.classic.Level.WARN
+
+        val off = startSaying { settings ->
+            settings.savedAndTested()
+            settings.saveSso(clientSecret = null, autoProvision = true, enabled = true)
+        }
+        assertEquals(listOf("Single sign-on is off" to info), off)
+
+        val anybody = startSaying { settings ->
+            settings.saveSso(clientSecret = null, domains = listOf("example.com"), autoProvision = true, enabled = true)
+        }.single()
+        assertEquals(warn, anybody.second)
+        assertContains(anybody.first, "Single sign-on is on (issuer host idp.sso.test) and any identity")
+
+        assertEquals(listOf("Single sign-on is on (issuer host idp.sso.test)" to info), startSaying())
+
+        val unreadable = startSaying(strongEncryptionKey())
+        assertEquals(2, unreadable.size, "$unreadable")
+        assertContains(unreadable.first().first, "client secret cannot be read")
+        assertEquals("Single sign-on is switched on and not in effect" to info, unreadable.last())
     }
 
     @Test
