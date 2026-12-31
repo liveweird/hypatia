@@ -6,6 +6,9 @@ import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.infra.crypto.LocalKeysKey
 import ch.nokillswit.infra.removedVariablesWarning
 import ch.nokillswit.mail.settleMailSettings
+import ch.nokillswit.switches.AppSwitch
+import ch.nokillswit.switches.AppSwitchServiceKey
+import ch.nokillswit.switches.agentAccessAtStart
 import ch.nokillswit.sync.SyncServiceKey
 import ch.nokillswit.toadie.settleToadieConnection
 import ch.nokillswit.users.UserServiceKey
@@ -42,6 +45,7 @@ suspend fun Application.configureBootstrap() {
     settleCatalog()
     settleToadieConnection()
     settleMailSettings()
+    log.info(agentAccessAtStart(attributes[AppSwitchServiceKey].isOn(AppSwitch.AGENT_ACCESS)))
 
     val adminInitialPassword = environment.config
         .propertyOrNull("bootstrap.adminInitialPassword")?.getString()?.takeIf { it.isNotBlank() }

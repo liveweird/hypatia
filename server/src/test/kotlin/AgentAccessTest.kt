@@ -7,6 +7,7 @@ import ch.nokillswit.integration.IntegrationClientServiceKey
 import ch.nokillswit.switches.AppSwitch
 import ch.nokillswit.switches.AppSwitchRequest
 import ch.nokillswit.switches.AppSwitchService
+import ch.nokillswit.switches.agentAccessAtStart
 import ch.nokillswit.telemetry.TelemetryCurrent
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
@@ -25,6 +26,11 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
+import kotlin.io.path.name
+import kotlin.io.path.readText
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -192,6 +198,34 @@ class AgentAccessTest {
         val answers = List(3) { http.knock(null).status }
 
         assertEquals(listOf(HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.TooManyRequests), answers)
+    }
+
+    @Test
+    fun `a path that is not there spends the same limit, so that it does not tell the endpoint apart`() = testApplication {
+        overStoredSwitches("security.rateLimit.integrationPerMinute" to "2")
+        val http = jsonClient()
+
+        val answers = List(2) { http.knock(null, "/integration/nothing").status } + http.knock(null).status
+
+        assertEquals(listOf(HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.TooManyRequests), answers)
+    }
+
+    @Test
+    fun `nothing in production puts an answer in place of the stored switches`() {
+        val root = Path.of("src/main/kotlin")
+        val naming = Files.walk(root).use { files ->
+            files.filter { it.name.endsWith(".kt") && "AppSwitchGateOverrideKey" in it.readText() }
+                .map { root.relativize(it).invariantSeparatorsPathString }.toList()
+        }
+        assertEquals(listOf("switches/AppSwitchGate.kt"), naming, "only the place that asks for it")
+        val asking = root.resolve("switches/AppSwitchGate.kt").readText()
+        assertFalse(Regex("""put\(\s*AppSwitchGateOverrideKey|\[AppSwitchGateOverrideKey]\s*=""").containsMatchIn(asking))
+    }
+
+    @Test
+    fun `the log of a start says whether agents get in`() {
+        assertEquals("Agent access (MCP) is on.", agentAccessAtStart(on = true))
+        assertTrue("is off until an administrator turns it on" in agentAccessAtStart(on = false))
     }
 
     @Test
