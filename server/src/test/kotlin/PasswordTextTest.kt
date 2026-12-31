@@ -9,7 +9,6 @@ import ch.nokillswit.catalog.TlsMode
 import ch.nokillswit.infra.crypto.FieldCipher
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.infra.paging.SortField
-import io.ktor.server.testing.testApplication
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals

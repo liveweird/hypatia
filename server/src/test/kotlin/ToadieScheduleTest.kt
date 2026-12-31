@@ -194,14 +194,14 @@ class ToadieScheduleTest {
             queue.add(block)
         }
 
-        suspend fun drain(job: Job) = withTimeout(20.seconds) {
+        suspend fun drain(job: Job) = withTimeout(EVENT_LIMIT) {
             while (job.children.any { it.isActive }) {
                 queue.poll()?.run() ?: delay(20.milliseconds)
             }
         }
     }
 
-    private suspend fun ToadieSchedule.settled(): ToadieReadingState = withTimeout(20.seconds) {
+    private suspend fun ToadieSchedule.settled(): ToadieReadingState = withTimeout(EVENT_LIMIT) {
         var state = state()
         while (state.running) {
             delay(20.milliseconds)
@@ -250,7 +250,7 @@ class ToadieScheduleTest {
                 if (round == 3) third.complete(Unit)
                 check(round != 1) { "https://toadie.internal.example said something" }
             }
-            withTimeout(20.seconds) { third.await() }
+            withTimeout(EVENT_LIMIT) { third.await() }
             clockJob.cancelAndJoin()
             val logged = capture.text()
             assertTrue("java.lang.IllegalStateException" in logged, logged)
@@ -354,11 +354,11 @@ class ToadieScheduleTest {
             heldForAPerson()
             toadie.gate = CompletableDeferred()
             schedule.accept(ToadieProblem.REVISION_WENT_BACK)
-            withTimeout(20.seconds) { while (toadie.reads.get() == 0) delay(20.milliseconds) }
+            withTimeout(EVENT_LIMIT) { while (toadie.reads.get() == 0) delay(20.milliseconds) }
 
             val saved = connections.saveForTest(SCHEDULE_ADDRESS, enabled = false)
             schedule.connectionChanged(saved.revision)
-            withTimeout(20.seconds) { job.children.toList().forEach { it.join() } }
+            withTimeout(EVENT_LIMIT) { job.children.toList().forEach { it.join() } }
 
             assertEquals(listOf(notAccepted()), capture.told())
             job.cancel()
@@ -411,7 +411,7 @@ class ToadieScheduleTest {
             } finally {
                 table.release()
             }
-            withTimeout(20.seconds) { job.join() }
+            withTimeout(EVENT_LIMIT) { job.join() }
 
             val published = listOf(
                 "toadie.refresh_forgot_ids" to mapOf<String, Any?>("byUserId" to 42L),

@@ -38,7 +38,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction

@@ -7,7 +7,6 @@ import ch.nokillswit.telemetry.TelemetryOverridesKey
 import ch.nokillswit.telemetry.TelemetrySampler
 import ch.nokillswit.telemetry.TelemetrySamplerKey
 import io.ktor.server.application.Application
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking

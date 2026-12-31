@@ -46,7 +46,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -210,7 +209,7 @@ class ToadieConnectionTest {
         return body
     }
 
-    private suspend fun awaitUntil(done: () -> Boolean) = withTimeout(20.seconds) { while (!done()) delay(20.milliseconds) }
+    private suspend fun awaitUntil(done: () -> Boolean) = withTimeout(EVENT_LIMIT) { while (!done()) delay(20.milliseconds) }
 
     @Test
     fun `nothing is set at first, and a save answers what it stored with who saved it and never the key`() = testApplication {
@@ -373,7 +372,7 @@ class ToadieConnectionTest {
             assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         }
         assertEquals(HttpStatusCode.Accepted, admin.post(READ_NOW).status)
-        val reading = withTimeout(20.seconds) { held.reading.await() }
+        val reading = withTimeout(EVENT_LIMIT) { held.reading.await() }
         val running = status()
 
         save("owns")
@@ -381,7 +380,7 @@ class ToadieConnectionTest {
         assertEquals(running, status(), "the claim and its number stay")
         assertTrue(reading.isActive, "nothing cancelled it")
         held.gate.complete(Unit)
-        withTimeout(20.seconds) { reading.join() }
+        withTimeout(EVENT_LIMIT) { reading.join() }
         assertTrue(held.handedOver)
         awaitUntil { !ScheduledCopyDatabase.claimed() }
         assertEquals(listOf("1"), rows("SELECT entity_count FROM toadie_status"), "and what it read was published")
@@ -675,7 +674,7 @@ class ToadieConnectionTest {
 
         coroutineScope {
             val first = async(Dispatchers.IO) { admin.test(TOADIE_TEST_ADDRESS, TOADIE_TEST_KEY) }
-            withTimeout(20.seconds) { slow.asked.await() }
+            withTimeout(EVENT_LIMIT) { slow.asked.await() }
             val second = admin.test(TOADIE_TEST_ADDRESS, TOADIE_TEST_KEY)
             assertEquals(HttpStatusCode.TooManyRequests, second.status, second.bodyAsText())
             slow.gate.complete(Unit)
@@ -814,7 +813,7 @@ class ToadieConnectionTest {
         connections().saveForTest()
         ScheduledCopyDatabase.postponeClock()
         assertEquals(HttpStatusCode.Accepted, admin.post(READ_NOW).status)
-        val round = withTimeout(20.seconds) { held.reading.await() }
+        val round = withTimeout(EVENT_LIMIT) { held.reading.await() }
         val claimed = rows("SELECT reading FROM toadie_status").single().toLong()
 
         val saved = admin.saveConnection(admin.connection().request(enabled = false))
@@ -864,7 +863,7 @@ class ToadieConnectionTest {
 
         coroutineScope {
             val reading = async(Dispatchers.IO) { other.refresh(asked = true) }
-            withTimeout(20.seconds) { paged.first.await() }
+            withTimeout(EVENT_LIMIT) { paged.first.await() }
             assertEquals("1", rows("SELECT count(*) FROM toadie_staged_entities").single())
             connections.saveForTest(refreshSeconds = 600)
             paged.gate.complete(Unit)

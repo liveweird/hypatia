@@ -20,7 +20,6 @@ import ch.nokillswit.connectors.TooMuchReceivedException
 import ch.nokillswit.connectors.quotedNames
 import ch.nokillswit.connectors.tablesReadBy
 import ch.nokillswit.sync.SyncStatus
-import io.ktor.server.testing.testApplication
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import kotlin.concurrent.thread

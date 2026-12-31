@@ -6,7 +6,6 @@ import ch.nokillswit.connectors.TableSnapshot
 import ch.nokillswit.users.UserRole
 import io.ktor.client.HttpClient
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

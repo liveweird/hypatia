@@ -2,7 +2,6 @@ package ch.nokillswit
 
 import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.users.UserService
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.inList

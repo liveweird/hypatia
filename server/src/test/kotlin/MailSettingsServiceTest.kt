@@ -17,7 +17,6 @@ import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
 import io.ktor.server.plugins.BadRequestException
-import io.ktor.server.testing.testApplication
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactoryOptions
 import java.sql.Connection

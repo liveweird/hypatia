@@ -7,7 +7,6 @@ import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserUpdateRequest
 import io.ktor.client.request.delete
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import java.sql.Connection
 import java.sql.DriverManager
 import kotlinx.coroutines.Dispatchers

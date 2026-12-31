@@ -10,7 +10,6 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.joined
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.r2dbc.R2dbcTransaction
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction

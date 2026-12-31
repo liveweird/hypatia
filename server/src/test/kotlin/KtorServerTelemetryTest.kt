@@ -10,7 +10,6 @@ import io.ktor.server.plugins.callid.generate
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.testing.testApplication
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.instrumentation.ktor.v3_0.KtorServerTelemetry
 import io.opentelemetry.sdk.OpenTelemetrySdk

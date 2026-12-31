@@ -4,7 +4,6 @@ import ch.nokillswit.infra.crypto.sha256Hex
 import ch.nokillswit.plugins.BURNED_JWT_SECRET_FINGERPRINTS
 import ch.nokillswit.plugins.burnedJwtSecretFingerprints
 import ch.nokillswit.plugins.isBurnedJwtSecret
-import io.ktor.server.testing.testApplication
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

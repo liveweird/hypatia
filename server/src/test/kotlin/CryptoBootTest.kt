@@ -4,7 +4,6 @@ import ch.nokillswit.infra.crypto.BURNED_DATA_KEY_FINGERPRINTS
 import ch.nokillswit.infra.crypto.burnedDataKeyFingerprints
 import ch.nokillswit.infra.crypto.isBurnedDataKey
 import ch.nokillswit.infra.crypto.sha256Hex
-import io.ktor.server.testing.testApplication
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals

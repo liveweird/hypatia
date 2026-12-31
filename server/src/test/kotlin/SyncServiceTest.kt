@@ -30,7 +30,6 @@ import ch.nokillswit.sync.SyncRunDetail
 import ch.nokillswit.sync.SyncService
 import ch.nokillswit.sync.SyncStatus
 import ch.nokillswit.sync.TEST_PATIENCE
-import io.ktor.server.testing.testApplication
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CountDownLatch

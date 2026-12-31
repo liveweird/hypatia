@@ -13,7 +13,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 import java.util.Date
 import java.util.UUID

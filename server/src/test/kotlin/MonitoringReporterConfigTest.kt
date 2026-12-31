@@ -3,7 +3,6 @@ package ch.nokillswit
 import ch.nokillswit.plugins.MetricsReporterKey
 import ch.nokillswit.plugins.reporterIntervalSeconds
 import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

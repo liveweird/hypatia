@@ -11,7 +11,6 @@ import ch.nokillswit.infra.db.id
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.paging.PageRequest
 import ch.nokillswit.integration.readBounded
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals

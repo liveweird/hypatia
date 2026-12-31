@@ -11,7 +11,6 @@ import ch.nokillswit.mail.MailSettingsService
 import ch.nokillswit.mail.MailTransport
 import ch.nokillswit.mail.mailSettingsGate
 import io.ktor.server.application.Application
-import io.ktor.server.testing.testApplication
 import jakarta.mail.MessagingException
 import kotlin.test.BeforeTest
 import kotlin.test.Test

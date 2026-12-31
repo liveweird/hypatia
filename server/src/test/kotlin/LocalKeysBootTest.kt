@@ -10,7 +10,6 @@ import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path

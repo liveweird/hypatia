@@ -11,7 +11,6 @@ import ch.nokillswit.infra.db.int
 import ch.nokillswit.toadie.ToadieEntity
 import ch.nokillswit.toadie.toadieEntityMeant
 import io.ktor.client.HttpClient
-import io.ktor.server.testing.testApplication
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals

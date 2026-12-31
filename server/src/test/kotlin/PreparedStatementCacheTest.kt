@@ -4,7 +4,6 @@ import ch.nokillswit.infra.db.DatabaseKey
 import ch.nokillswit.infra.db.MAX_PREPARED_STATEMENT_CACHE_QUERIES
 import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.flow.toList
 import org.jetbrains.exposed.v1.core.IntegerColumnType
 import org.jetbrains.exposed.v1.core.statements.StatementType

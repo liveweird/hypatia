@@ -9,7 +9,6 @@ import ch.nokillswit.switches.AppSwitchState
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
-import io.ktor.server.testing.testApplication
 import io.r2dbc.spi.ConnectionFactories
 import io.r2dbc.spi.ConnectionFactoryOptions
 import java.sql.Connection
@@ -22,7 +21,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -97,7 +95,7 @@ internal object AppSwitchDatabase {
     fun versions(): List<String> = rows("SELECT name, enabled, updated_at, updated_by, xmin FROM app_switches ORDER BY name")
 
     /** Waits until [count] statements of this database wait for a lock. */
-    suspend fun awaitLockWaiters(count: Int) = withTimeout(20.seconds) {
+    suspend fun awaitLockWaiters(count: Int) = withTimeout(EVENT_LIMIT) {
         val waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
         while (rows(waiting).single().toInt() < count) delay(20)
     }

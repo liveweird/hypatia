@@ -29,7 +29,6 @@ import ch.nokillswit.suggestions.SuggestionFilter
 import ch.nokillswit.suggestions.conditions
 import ch.nokillswit.suggestions.soundSuggestion
 import ch.nokillswit.suggestions.waitingNamed
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

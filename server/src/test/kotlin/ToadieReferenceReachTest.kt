@@ -37,7 +37,6 @@ import io.ktor.client.HttpClient
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import io.r2dbc.spi.IsolationLevel
 import java.time.Instant
 import kotlin.random.Random
@@ -474,7 +473,7 @@ class ToadieReferenceReachTest {
     }
 
     /** Returns once somebody waits for the lock on the references' table, with the first look at the copy behind them. */
-    private suspend fun awaitWaitingForReferences() = withTimeout(20.seconds) {
+    private suspend fun awaitWaitingForReferences() = withTimeout(EVENT_LIMIT) {
         val waiting = "SELECT count(*) FROM pg_locks WHERE relation = 'asset_toadie_references'::regclass AND NOT granted"
         while (asked { SqlText(waiting).long() } == 0L) delay(25)
     }

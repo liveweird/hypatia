@@ -1,7 +1,6 @@
 package ch.nokillswit
 
 import ch.nokillswit.auth.REVOCATION_CACHE_TTL_MS
-import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertFalse

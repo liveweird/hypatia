@@ -1,7 +1,6 @@
 package ch.nokillswit
 
 import ch.nokillswit.plugins.OpenTelemetrySdkKey
-import io.ktor.server.testing.testApplication
 import io.opentelemetry.sdk.OpenTelemetrySdk
 import io.opentelemetry.sdk.common.CompletableResultCode
 import kotlin.test.Test

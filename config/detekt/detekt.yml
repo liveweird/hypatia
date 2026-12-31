@@ -75,6 +75,12 @@ performance:
     active: false
 
 style:
+  # Ktor's testApplication ends every test after one minute, which a busy computer reaches: tests use the one of TestLimits.kt.
+  ForbiddenImport:
+    active: true
+    imports:
+      - value: 'io.ktor.server.testing.testApplication'
+        reason: 'Leave the import out: ch.nokillswit.testApplication (TestLimits.kt) has the time limit of this suite.'
   # The per-field validation convention (validate* helpers throwing BadRequestException per
   # check — see "Request payload validation" in .claude/docs/security.md) and route handlers
   # throwing typed authz/domain exceptions make throw counts meaningless here.

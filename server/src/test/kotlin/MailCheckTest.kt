@@ -21,7 +21,6 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import jakarta.mail.Message
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
@@ -35,7 +34,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -210,7 +208,7 @@ class MailCheckTest {
         val check = MailCheck(settings, mailer = { _ -> mailer })
         coroutineScope {
             val first = async(Dispatchers.Default) { check.test(request(25), RECIPIENT) }
-            withTimeout(20.seconds) { mailer.began.await() }
+            withTimeout(EVENT_LIMIT) { mailer.began.await() }
 
             val refused = assertFailsWith<TooManyRequestsException> { check.test(request(25), RECIPIENT) }
 

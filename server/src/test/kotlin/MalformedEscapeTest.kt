@@ -14,7 +14,6 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.netty.EngineMain
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.net.Socket
 import java.net.URI
 import java.net.http.HttpRequest

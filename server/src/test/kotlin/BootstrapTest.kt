@@ -5,7 +5,6 @@ import ch.nokillswit.auth.LoginResponse
 import ch.nokillswit.infra.db.SEED_ADMIN_EMAIL
 import io.ktor.client.call.body
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test

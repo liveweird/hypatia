@@ -12,7 +12,6 @@ import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.longOrNull
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

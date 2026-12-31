@@ -13,7 +13,6 @@ import io.ktor.http.URLProtocol
 import io.ktor.http.encodedPath
 import io.ktor.http.contentType
 import io.ktor.server.netty.EngineMain
-import io.ktor.server.testing.testApplication
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.Socket

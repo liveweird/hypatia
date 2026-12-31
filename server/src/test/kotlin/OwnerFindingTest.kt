@@ -17,7 +17,6 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains

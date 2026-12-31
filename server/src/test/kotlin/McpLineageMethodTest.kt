@@ -9,7 +9,6 @@ import ch.nokillswit.integration.LINEAGE_METHOD_POINTER
 import ch.nokillswit.suggestions.MAX_PENDING_PER_KEY
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertContains

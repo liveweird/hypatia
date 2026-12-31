@@ -3,7 +3,6 @@ package ch.nokillswit
 import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.RoutingRoot
 import io.ktor.server.application.plugin
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertTrue
 

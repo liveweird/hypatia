@@ -28,7 +28,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.BeforeTest
@@ -395,7 +394,7 @@ class OwnerTeamTieTest {
         awaitAny("SELECT count(*) FROM pg_stat_activity WHERE $holder = ANY(pg_blocking_pids(pid))")
 
     private suspend fun awaitAny(count: String) = withContext(Dispatchers.IO) {
-        withTimeout(20.seconds) {
+        withTimeout(EVENT_LIMIT) {
             ScheduledCopyDatabase.connect().use { db ->
                 while (db.createStatement().use { s -> s.executeQuery(count).use { it.next() && it.getInt(1) == 0 } }) {
                     delay(20.milliseconds)

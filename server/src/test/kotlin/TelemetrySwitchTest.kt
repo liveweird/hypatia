@@ -36,7 +36,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,7 +53,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 
 private const val INTERVAL = 300_000L
 private const val ROUTE = "/api/v1/zz-switch"
@@ -284,7 +282,7 @@ class TelemetrySwitchTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             sampler.start(scope, firstTickDelayMillis = 0)
-            withTimeout(20.seconds) { while (rows().isEmpty()) delay(20) }
+            withTimeout(EVENT_LIMIT) { while (rows().isEmpty()) delay(20) }
             assertTrue(assertNotNull(sampler.loop).isActive)
         } finally {
             scope.cancel()

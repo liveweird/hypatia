@@ -2,7 +2,6 @@ package ch.nokillswit
 
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.users.UserRole
-import io.ktor.server.testing.testApplication
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals

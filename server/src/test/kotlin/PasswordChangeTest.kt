@@ -4,7 +4,6 @@ import ch.nokillswit.auth.LoginRequest
 import ch.nokillswit.users.PasswordUpdateRequest
 import ch.nokillswit.users.UserRole
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

@@ -46,6 +46,10 @@ Use it instead of hand-rolling setup.
 
 #### Waiting, time and flakes
 
+- **Time limits** (`TestLimits.kt`): a test ends after one minute under `CI=true` and after three on a person's computer, which runs other
+  things too. Use `testApplication` of this package (no import; detekt refuses Ktor's, whose minute is fixed), and
+  `withTimeout(EVENT_LIMIT)` to wait for something about to happen (20 s, three times that locally). A limit that a test asserts (how
+  fast an answer has to be) is never stretched: write it out.
 - No sleeps. Wait on an observed event with a bounded poll (`awaitEvent`, `withTimeoutOrNull` plus `delay`), and put a generous outer
   bound around it so a regression fails instead of hanging the suite. Cross a time boundary with an injected clock, never by waiting
   (`AuthSessionServiceTest`, `PasswordResetServiceTest`, `MfaChallengesTest`; a wait the application owns is shortened through a seam

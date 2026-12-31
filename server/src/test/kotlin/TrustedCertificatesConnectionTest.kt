@@ -11,7 +11,6 @@ import ch.nokillswit.connectors.sha256
 import ch.nokillswit.sync.SyncStatus
 import io.ktor.client.HttpClient
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals

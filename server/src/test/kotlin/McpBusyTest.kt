@@ -4,7 +4,6 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.integration.IntegrationScope
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

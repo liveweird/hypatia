@@ -4,7 +4,6 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.chunkSizes
 import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.insertRowsIgnoringConflicts
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.core.SortOrder

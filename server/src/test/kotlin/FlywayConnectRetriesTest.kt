@@ -4,7 +4,6 @@ import ch.nokillswit.infra.db.CONNECT_RETRY_MAX_INTERVAL_SECONDS
 import ch.nokillswit.infra.db.buildFlyway
 import ch.nokillswit.infra.db.readFlywayConnectRetries
 import io.ktor.server.config.MapApplicationConfig
-import io.ktor.server.testing.testApplication
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference

@@ -5,7 +5,6 @@ import ch.nokillswit.infra.mail.LogMailer
 import ch.nokillswit.users.Feature
 import io.ktor.client.call.body
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import kotlin.test.*
 
 class PasswordResetConfirmationTest {

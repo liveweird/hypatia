@@ -22,7 +22,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -68,7 +67,7 @@ class SmtpMailerTest {
 
     /** `sendOnce` with a bound of its own, far beyond every limit of a test: a send that does not end fails here. */
     private fun ended(mailer: SmtpMailer) = runBlocking {
-        withTimeout(20.seconds) { mailer.sendOnce("someone@example.com", "Subject", "Body") }
+        withTimeout(EVENT_LIMIT) { mailer.sendOnce("someone@example.com", "Subject", "Body") }
     }
 
     private fun server(script: SmtpScript, encryption: MailEncryption) = SmtpServer(

@@ -24,7 +24,6 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +33,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -83,7 +81,7 @@ class ToadieRoutesTest {
         setBody(body)
     }
 
-    private suspend fun HttpClient.awaitReading(done: (ToadieReadingState) -> Boolean): ToadieReadingState = withTimeout(20.seconds) {
+    private suspend fun HttpClient.awaitReading(done: (ToadieReadingState) -> Boolean): ToadieReadingState = withTimeout(EVENT_LIMIT) {
         var state = reading()
         while (!done(state)) {
             delay(50.milliseconds)
@@ -285,7 +283,7 @@ class ToadieRoutesTest {
             readingToadie(toadie)
             val admin = seedAdmin()
             assertEquals(HttpStatusCode.Accepted, admin.post(REFRESH_PATH).status)
-            withTimeout(20.seconds) { while (toadie.reads.get() == 0) delay(20.milliseconds) }
+            withTimeout(EVENT_LIMIT) { while (toadie.reads.get() == 0) delay(20.milliseconds) }
             assertTrue(ScheduledCopyDatabase.claimed())
         }
         assertFalse(ScheduledCopyDatabase.claimed())

@@ -15,7 +15,6 @@ import ch.nokillswit.telemetry.TelemetryOverrides
 import ch.nokillswit.telemetry.TelemetryOverridesKey
 import ch.nokillswit.telemetry.TelemetrySamplerKey
 import io.ktor.server.application.Application
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals

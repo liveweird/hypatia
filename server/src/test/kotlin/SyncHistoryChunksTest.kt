@@ -7,7 +7,6 @@ import ch.nokillswit.infra.db.SqlText
 import ch.nokillswit.infra.db.decodeParams
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.sync.SyncAction
-import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

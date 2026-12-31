@@ -12,7 +12,6 @@ import ch.nokillswit.telemetry.query
 import ch.nokillswit.telemetry.storageReadings
 import io.ktor.client.request.delete
 import io.ktor.http.HttpStatusCode
-import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 import kotlin.test.Test

@@ -1065,7 +1065,7 @@ class ToadieRefreshTest {
     }
 
     /** Waits until [count] statements of this database wait for a lock. */
-    private suspend fun awaitLockWaiters(count: Int) = withTimeout(20.seconds) {
+    private suspend fun awaitLockWaiters(count: Int) = withTimeout(EVENT_LIMIT) {
         val waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
         while (rows(waiting).single().toInt() < count) delay(20)
     }
@@ -1132,7 +1132,7 @@ class ToadieRefreshTest {
             // The statement that is running ends first: only then does the transaction roll back.
             delay(200)
             lock.rollback()
-            withTimeout(20.seconds) { publish.join() }
+            withTimeout(EVENT_LIMIT) { publish.join() }
             assertTrue(publish.isCancelled)
         }
 

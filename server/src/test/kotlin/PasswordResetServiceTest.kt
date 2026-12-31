@@ -3,7 +3,6 @@ package ch.nokillswit
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.verifyPassword
 import ch.nokillswit.users.UserRole
-import io.ktor.server.testing.testApplication
 import kotlin.test.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll

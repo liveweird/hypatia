@@ -26,7 +26,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.BeforeTest
@@ -36,7 +35,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -154,7 +152,7 @@ class ToadieOwnerTieTest {
     private suspend fun hold(vararg statements: String) = holdLocks(*statements, url = ScheduledCopyDatabase.jdbcUrl)
 
     private suspend fun awaitWaitingFor(holder: Int) = withContext(Dispatchers.IO) {
-        withTimeout(20.seconds) {
+        withTimeout(EVENT_LIMIT) {
             ScheduledCopyDatabase.connect().use { db ->
                 while (count(db, "SELECT count(*) FROM pg_stat_activity WHERE $holder = ANY(pg_blocking_pids(pid))") == 0) {
                     delay(20.milliseconds)
