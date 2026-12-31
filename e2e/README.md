@@ -59,7 +59,8 @@ node --test scripts/backup-restore/*.test.mjs
   it stops the run rather than replace another mail server. On a stack it leaves alone, set the mail form yourself (README, "Run
   it") or the journeys that read mail fail.
 - `E2E_WORKERS` (default 4) sets how many spec files run in parallel. `CI` turns on two retries and fails a flaky test anyway.
-- **Single sign-on** is set in the app, and `sso.spec.ts` needs it on against the stub identity provider. Start the stack with the
+- **Single sign-on** is set in the app, and `sso.spec.ts` needs it on against the stub identity provider. The journeys that change
+  its settings (`sso-settings.spec.ts`) are [apart](#the-switches). Start the stack with the
   overlay, from the repository root, and name it to the suite:
 
   ```sh
@@ -85,11 +86,14 @@ node --test scripts/backup-restore/*.test.mjs
 
 ## The switches
 
-Agent access and telemetry are one switch each for the whole stack, and journeys need agents allowed and read the telemetry panel. A
-journey that turns a switch belongs in `tests/switches.spec.ts`, the Playwright project `switches`, which runs after `chromium`, one
-test at a time, and puts the switch back as it found it in `afterEach`. It may run beside `toadie-failing`, whose journeys therefore
-use neither agents nor the telemetry panel. On a stack that is not the suite's to set (as for Toadie, below) these journeys skip, and
-under `CI` they fail. Naming the file runs `chromium` first; to run these journeys alone, on a stack of the suite's own:
+Agent access and telemetry are one switch each for the whole stack, and single sign-on is one set of settings for it, while
+journeys need agents allowed, read the telemetry panel and sign in through the identity provider. A journey that turns a switch
+belongs in `tests/switches.spec.ts`, one that changes single sign-on in `tests/sso-settings.spec.ts`: both files are the Playwright
+project `switches`, which runs after `chromium`, one test at a time. Each journey puts back in `afterEach` what it changed: a switch
+as it found it, single sign-on as the global setup leaves it (`putBackSso` in `tests/ssoSetup.ts`). The project may run beside
+`toadie-failing`, whose journeys therefore use neither agents, the telemetry panel nor single sign-on. On a stack that is not the
+suite's to set (as for Toadie, below) these journeys skip, and under `CI` they fail; those of single sign-on do the same without the
+stub. Naming a file runs `chromium` first; to run these journeys alone, on a stack of the suite's own:
 
 ```sh
 cd e2e && E2E_COMPOSE_PROJECT=hypatia-e2e npx playwright test --project=switches --no-deps
@@ -163,6 +167,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`mail-settings.spec.ts`](scenarios/mail-settings.md): an administrator tests the typed mail settings, which arrive at their own address, saves another from address with no question and the next password reset carries it; a server that cannot be reached is said in words and asked about before a save, and going back saves nothing; no entry and no page for anybody else; the page and the dialog in Polish.
 - [`switches.spec.ts`](scenarios/switches.md): runs after the `chromium` project: an administrator turns agent access off after a question that says how many keys stop, a cancel changing nothing; a key that worked gets `404`, Integration clients says why and leads back to Settings, and turned on again, after a question that says how many keys work at once, the same key works; telemetry turned off is said by the panel, which leads to Settings, and turned on again the panel says neither that it is off nor that a process stopped reporting.
 - [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay): a first sign-in creates an account, a matching one is linked, unlinked and linked again, sign-out ends the provider's session, a cancel and an administrator's refusal are said.
+- [`sso-settings.spec.ts`](scenarios/sso-settings.md): runs after the `chromium` project: an administrator sees on the Settings page what single sign-on is on with, opens the form, which holds the stored values without the secret and shows the addresses to register; changed scopes wait for a test sign-in while people sign in as before, and the test comes back passed, with no account made and nobody signed in; a cancelled sign-in and a wrong secret are said in words and change nothing in use; with no accounts made at a first sign-in a stranger is refused and somebody with an account gets in; switching off and on asks first and the sign-in page follows; the card and the form in Polish on a narrow phone (needs the overlay).
 - [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions; a key that sees one of two databases finds that one only, with a link into the other as a number, and the same key follows each change an administrator makes to its scope and lists, a save over a change made meanwhile writing nothing.
 - [`changelog.spec.ts`](scenarios/changelog.md): the what's-new dot leads to the changelog and clears.

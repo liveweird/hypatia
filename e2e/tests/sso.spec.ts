@@ -11,6 +11,7 @@ import {
   test,
   uniqueText,
 } from "./helpers";
+import { continueAtStub, SSO_NOT_ALLOWED_ALERT } from "./ssoSetup";
 import type { APIRequestContext, Page } from "@playwright/test";
 
 // Single sign-on through the stub identity provider (e2e/stub-idp, started by the compose overlay
@@ -25,8 +26,6 @@ import type { APIRequestContext, Page } from "@playwright/test";
 const SIGN_IN_WITH_OKTA = "Sign in with Okta";
 const CANCELLED_ALERT = "Sign-in was cancelled. Try again, or use your password.";
 const SIGNED_OUT_BANNER = "You've been signed out.";
-const NOT_ALLOWED_ALERT =
-  "This account cannot sign in through single sign-on. Use your password, or contact your administrator.";
 
 async function requireSso(request: APIRequestContext): Promise<void> {
   const response = await request.get("/api/v1/login/options");
@@ -45,13 +44,6 @@ function ssoIdentity(prefix: string): { name: string; email: string } {
 async function openStubSignIn(page: Page): Promise<void> {
   await page.getByRole("button", { name: SIGN_IN_WITH_OKTA }).click();
   await expect(page.getByRole("heading", { name: "Stub identity provider" })).toBeVisible();
-}
-
-/** Complete the stub's form as the given identity; the browser returns through the app's callback. */
-async function continueAsStubUser(page: Page, { name, email }: { name: string; email: string }): Promise<void> {
-  await page.getByRole("textbox", { name: "Email" }).fill(email);
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
-  await page.getByRole("button", { name: "Continue" }).click();
 }
 
 async function expectChangePasswordItem(page: Page, shown: boolean): Promise<void> {
@@ -80,7 +72,7 @@ test("a new email signs in through SSO onto its deep link, without a password", 
   await page.goto("/databases");
   await expect(page).toHaveURL(/\/login$/);
   await openStubSignIn(page);
-  await continueAsStubUser(page, sso);
+  await continueAtStub(page, sso);
 
   await expect(accountMenu(page)).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(/\/databases$/);
@@ -106,7 +98,7 @@ test("an SSO sign-in links to the password account with the same email, which ke
 
   await page.goto("/login");
   await openStubSignIn(page);
-  await continueAsStubUser(page, { name: "Name From The Provider", email: user.email });
+  await continueAtStub(page, { name: "Name From The Provider", email: user.email });
   await expect(accountMenu(page)).toBeVisible({ timeout: 15_000 });
   // A linked account still has its password, so the menu offers to change it.
   await expectChangePasswordItem(page, true);
@@ -133,7 +125,7 @@ test("an administrator unlinks an SSO account, which links again on its next SSO
   // The identity signs in once: the account is created and linked, with no password.
   await page.goto("/login");
   await openStubSignIn(page);
-  await continueAsStubUser(page, sso);
+  await continueAtStub(page, sso);
   await expect(accountMenu(page)).toBeVisible({ timeout: 15_000 });
   await signOut(page);
 
@@ -158,7 +150,7 @@ test("an administrator unlinks an SSO account, which links again on its next SSO
   // The same identity signs in again: the email rule links the unlinked account once more.
   await page.goto("/login");
   await openStubSignIn(page);
-  await continueAsStubUser(page, sso);
+  await continueAtStub(page, sso);
   await expect(accountMenu(page)).toBeVisible({ timeout: 15_000 });
   await signOut(page);
 
@@ -174,7 +166,7 @@ test("signing out of Hypatia also ends the identity provider's session", async (
 
   await page.goto("/login");
   await openStubSignIn(page);
-  await continueAsStubUser(page, sso);
+  await continueAtStub(page, sso);
   await expect(accountMenu(page)).toBeVisible({ timeout: 15_000 });
 
   // The stub now remembers the identity. Drop only Hypatia's local session (no sign-out, so the
@@ -228,9 +220,9 @@ test("an administrator account is refused SSO and told to use its password", asy
 
   await page.goto("/login");
   await openStubSignIn(page);
-  await continueAsStubUser(page, { name: admin.name, email: admin.email });
+  await continueAtStub(page, { name: admin.name, email: admin.email });
 
-  await expect(page.getByText(NOT_ALLOWED_ALERT)).toBeVisible();
+  await expect(page.getByText(SSO_NOT_ALLOWED_ALERT)).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
   await expect(accountMenu(page)).toHaveCount(0);
 

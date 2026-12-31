@@ -519,8 +519,8 @@ describe("deployment and verification safety defaults", () => {
     const stub = overlay.services["stub-idp"].environment;
     expect(stub.STUB_IDP_ISSUER).toBe("http://stub-idp:${STUB_IDP_PORT:-18090}");
     expect(e2eSsoSetupSource).toContain('`http://stub-idp:${new URL(SSO_STUB).port || "18090"}`');
-    expect(e2eSsoSetupSource).toContain(`const CLIENT_ID = "${stub.STUB_IDP_CLIENT_ID}";`);
-    expect(e2eSsoSetupSource).toContain(`const CLIENT_SECRET = "${stub.STUB_IDP_CLIENT_SECRET}";`);
+    expect(e2eSsoSetupSource).toContain(`const SSO_CLIENT_ID = "${stub.STUB_IDP_CLIENT_ID}";`);
+    expect(e2eSsoSetupSource).toContain(`const SSO_CLIENT_SECRET = "${stub.STUB_IDP_CLIENT_SECRET}";`);
     expect(e2eSsoSetupSource).toContain('projectRunsService("stub-idp")');
     // The stub's registered sign-out addresses have a variable of their own, for a stack on other ports.
     expect(stub.STUB_IDP_POST_LOGOUT_REDIRECT_URIS).toBe("${STUB_IDP_POST_LOGOUT_REDIRECT_URIS:-http://localhost:8092/login}");

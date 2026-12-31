@@ -95,10 +95,10 @@ provider does); only Hypatia's sign-out, through the provider's end-session endp
 
 - **Every refusal and token defect** (bad signature, wrong audience/nonce/issuer, expired token,
   unverified email, replayed state or hand-off, MFA accounts, domain allow-list, the race on a
-  first sign-in, no account where none is created at a first sign-in) - server-tested
+  first sign-in) - server-tested
   (`SsoLoginTest`, `IdTokenVerifierTest`, `SsoStoresTest`); the stub never misbehaves on purpose.
-- **The settings and their test sign-in** (what a save and a switch-on refuse, what runs while it is
-  off, the addresses that may be called) - server-tested (`SsoSettingsRulesTest`,
+- **The settings, their test sign-in and no account made at a first sign-in**: `sso-settings.spec.ts`. What a
+  save and a switch-on refuse and the addresses that may be called are server-tested (`SsoSettingsRulesTest`,
   `SsoSettingsServiceTest`, `SsoSettingsTestFlowTest`, `SsoGateTest`, `SsoAddressRuleTest`,
   `OperatorHttpSitesTest`); the global setup drives the test sign-in once.
 - **Releasing a deleted account's identity** (`DELETE /api/v1/users/<id>/sso` against a soft-deleted
