@@ -20,7 +20,7 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
-- [new] **An accepted reading of Toadie can still run into the 30 s limit** with thousands of references. On GitHub one publish of 10,000 took 32 s
+- [next] **An accepted reading of Toadie can still run into the 30 s limit** with thousands of references. On GitHub one publish of 10,000 took 32 s
   and failed, the same commit 3.9 s beside it (`ToadieRefreshTest`, "whatever the statistics say", 2026-12-31). The last good copy
   stays. Suspected, not proven: `writeToadieReferences` sets the references aside and asks which come back before `giveToadieIds`
   runs its `ANALYZE`, so those statements are planned on statistics that mislead.
@@ -54,8 +54,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
-- [new] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
-- [new] **Positions on the graph** that a person arranged and that stay.
+- [next] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
+- [next] **Positions on the graph** that a person arranged and that stay.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some
   languages need two of them.
   Variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF and a few Mongolian ones) belong in that decision: they are neither
@@ -77,7 +77,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [next] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
   are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
   limit that `.claude/docs/security.md` "Outbound email" states.
-- [next] **Restoring a backup as ready commands**, and whether the repository ships a scheduled backup for Kubernetes.
 - [new] **Sign everybody out**, for an administrator. Switching single sign-on off or changing its provider ends no session.
 - [new] **Forget the tested settings of single sign-on.** After leaving a provider they stay stored, its client secret encrypted, and can be
   switched on again without a test. Clear them only while single sign-on is off, with an audit event.
@@ -89,5 +88,5 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   judged lookup (`judgedDns`) as it is.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
-- [new] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little
+- [next] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little
   (`ci.yml`), so the machine is probably the limit. What is left is a larger machine, or two jobs with half of the classes each.

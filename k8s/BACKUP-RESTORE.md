@@ -31,7 +31,8 @@ and wait for both PVC capacity and the filesystem size to report the new value. 
 recreate the claim to resize it. When the provider cannot expand it, restore a verified backup
 into a new, separately named claim during a planned migration.
 
-Nothing in these manifests takes a backup: run it from your own scheduler. Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
+Nothing in these manifests takes a backup, on purpose: one kept in the cluster is lost with the cluster, and where else it can go
+differs from one installation to the next. Run the commands of "Create and inspect a backup" from your own scheduler. Logical backup files belong in encrypted storage outside the cluster and outside this PVC. As a
 bounded starting policy, take a daily custom-format backup plus one immediately before an
 upgrade, retain 14 daily and 8 weekly copies, and run the restore drill quarterly. The service
 owner still needs to choose an RPO and RTO; shorten the schedule or use provider snapshots/PITR
@@ -104,6 +105,100 @@ Capture the PostgreSQL major version (`kubectl -n hypatia exec deployment/postgr
 --version`), archive checksum, creation time, and deployment version beside the dump. Monitor the
 command exit status and nonzero archive size before declaring success. Copy the completed file to
 the off-cluster backup store, then apply that store's retention and access controls.
+
+## Restore a backup
+
+The backup is loaded into a second database beside the one in use, looked at, and then the two change names. Hypatia stops only for the
+change of names, the replaced database stays until you delete it, and until then the way back is the same change the other way round.
+Everything that was entered in Hypatia after the backup was made is in the replaced database only.
+
+Before you begin:
+
+- **The key.** The deployment has to carry the `DATA_ENCRYPTION_KEY` the backup was made with ("Back up the encryption key").
+- **The version.** Run the release that made the backup, or a newer one, which brings the restored database up to date at its start. An
+  older release may not be able to read it.
+- **Room.** The volume holds both databases for a while ("Capacity").
+- **A new, empty installation** is the same procedure: start PostgreSQL alone (Kubernetes: `kubectl apply -f k8s/`, then scale `app` to 0;
+  compose: `docker compose up -d --wait postgres`), then all the steps. The database that is replaced is then an empty one.
+
+Every step is a block of its own: run one, read what it says, then the next. They need no PostgreSQL tools on your machine. First say where
+Hypatia runs and which file to restore, in the shell that you then use for all the steps. On Kubernetes:
+
+```sh
+backup_path=hypatia-20260101T000000Z.dump
+in_postgres() { kubectl -n hypatia exec -i deployment/postgres -- sh -c "$1"; }
+stop_app() { kubectl -n hypatia scale deployment/app --replicas=0 && kubectl -n hypatia wait --for=delete pod -l io.kompose.service=app --timeout=120s; }
+start_app() { kubectl -n hypatia scale deployment/app --replicas=1 && kubectl -n hypatia rollout status deployment/app --timeout=300s; }
+```
+
+With compose, from the repository root:
+
+```sh
+backup_path=hypatia-20260101T000000Z.dump
+in_postgres() { docker compose exec -T postgres sh -c "$1"; }
+stop_app() { docker compose stop app; }
+start_app() { docker compose up -d --no-build --wait app; }
+```
+
+**1. Load the backup** into the new database `hypatia_restored`. Hypatia goes on running. If this fails, nothing has changed: drop the
+unfinished database with `in_postgres 'dropdb --username="$POSTGRES_USER" hypatia_restored'` and begin again.
+
+```sh
+in_postgres 'createdb --username="$POSTGRES_USER" hypatia_restored' &&
+in_postgres 'PGOPTIONS="-c temp_file_limit=-1" pg_restore --exit-on-error --no-owner --no-acl --username="$POSTGRES_USER" --dbname=hypatia_restored' < "$backup_path" &&
+echo "Loaded: $backup_path"
+```
+
+**2. Compare the two.** One line for each: the version of its structure, accounts, catalogued databases and assets. The
+numbers of the restored one are those of the day of the backup. An empty installation has no tables yet, so its line is an error.
+
+```sh
+for database in hypatia hypatia_restored; do
+  in_postgres "psql --username=\"\$POSTGRES_USER\" --dbname=$database --tuples-only --no-align" <<'SQL'
+SELECT current_database(),
+       (SELECT max(version::int) FROM flyway_schema_history WHERE success) AS structure,
+       (SELECT count(*) FROM users) AS accounts,
+       (SELECT count(*) FROM databases) AS databases,
+       (SELECT count(*) FROM assets) AS assets;
+SQL
+done
+```
+
+**3. Change the names.** Hypatia stops here, and people see an error until step 4 is over. Both names change or neither does.
+
+```sh
+stop_app &&
+in_postgres 'psql --username="$POSTGRES_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --single-transaction' <<'SQL'
+ALTER DATABASE hypatia RENAME TO hypatia_replaced;
+ALTER DATABASE hypatia_restored RENAME TO hypatia;
+SQL
+```
+
+**4. Start Hypatia** and check it: sign in, test the connection of a catalogued database (it proves the key), open an asset and its history,
+and look at the Settings page. A backup brings back whether agents had access, whether single sign-on was on, with which provider, and who
+was admitted, as they were on the day it was made.
+
+```sh
+start_app
+```
+
+**To go back**, change the names the other way round and start again:
+
+```sh
+stop_app &&
+in_postgres 'psql --username="$POSTGRES_USER" --dbname=postgres --set=ON_ERROR_STOP=1 --single-transaction' <<'SQL' &&
+ALTER DATABASE hypatia RENAME TO hypatia_restored;
+ALTER DATABASE hypatia_replaced RENAME TO hypatia;
+SQL
+start_app
+```
+
+**5. Delete the replaced database** when you are sure that nothing in it is needed any more. This cannot be undone, except from a backup of
+it.
+
+```sh
+in_postgres 'dropdb --username="$POSTGRES_USER" hypatia_replaced'
+```
 
 ## Exercise restore safely
 
