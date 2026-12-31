@@ -59,4 +59,5 @@
 
 Import-result variants and every form/modal are not exhaustively exercised by this journey;
 their functional scenarios remain separate. The layout assertions target regressions observed
-in real-browser auditing and supplement the existing accessibility journey.
+in real-browser auditing and supplement the existing accessibility journey. The question before agent access is turned off and
+the notice that it is off are measured at 390px by `switches.spec.ts`, since a switch is the whole stack's.

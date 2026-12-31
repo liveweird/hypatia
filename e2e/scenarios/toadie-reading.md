@@ -64,6 +64,6 @@
 
 ## Not covered here (and why)
 
-- A Toadie that fails or goes back to an older state: [toadie-failing.md](toadie-failing.md), which runs after all other journeys.
+- A Toadie that fails or goes back to an older state: [toadie-failing.md](toadie-failing.md), which runs after these.
 - How a reading is done (pages, limits, claims), which entity a reference means, and the settings: the server tests (`ToadieRefreshTest`,
   `ToadieReferenceCopyTest`, `ToadieSettingsTest`). The same states and names in both languages: the web tests.

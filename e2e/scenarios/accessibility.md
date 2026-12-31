@@ -68,4 +68,6 @@ generated from a list, so a single scenario section stands in for all of them.
 
 - **A dark colour scheme**, except for the badges: no other journey of this file switches it.
 - **Interactive journeys** (modals mid-flight, drag interactions): a deliberate, separate pass.
+- **What a switch turned off shows** (the question before agent access is turned off, its notice on Integration clients, the
+  telemetry panel with telemetry off): `switches.spec.ts` scans them, since a switch is the whole stack's.
 - **color-contrast** — a conscious theme-wide waiver (dimmed text by design), not a backlog. Badges and alert titles are outside it.

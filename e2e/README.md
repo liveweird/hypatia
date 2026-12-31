@@ -48,6 +48,10 @@ node --test scripts/backup-restore/*.test.mjs
   `ca.pem` as a trusted certificate of the connection (`pgTlsCaCertificate`), seeds the shop in a schema of its own
   (`createPgTlsShopSchema`) and drops it in `finally`; the app reaches the service at `postgres-tls`. It needs `openssl` on the machine
   that runs the suite. Teardown works as for the Redis: with a stack the suite started everything goes, otherwise only this service (always the suite's).
+- **Agent access** is a switch of the app, off until an administrator turns it on, and the journeys of agents need it on.
+  `global-setup.ts` turns it on through the API (`turnOnAgentAccess` in `tests/agentAccessSetup.ts`), only on a stack that is the
+  suite's to set (as for Toadie, below), and leaves it on. On a stack it leaves alone, turn it on yourself (**Settings → Agent access
+  (MCP)**) or those journeys fail. The journeys that turn it off are [apart](#the-switches).
 - **Mailpit** at `E2E_MAILPIT_URL` (default `http://localhost:8032`) holds the password-reset and MFA mail the journeys read.
   Mail is set in the app, so `global-setup.ts` saves it through the API (`connectMail` in `tests/mailSetup.ts`): host `mailpit`,
   port 1025, no encryption, no sign-in, from `hypatia@localhost`, the public address the origin of `E2E_BASE_URL`. It saves only
@@ -65,6 +69,18 @@ node --test scripts/backup-restore/*.test.mjs
   start at the address for links and follow none: a stack that has none gets a host that does not exist, one that has one keeps it.
 - **Reading Toadie** needs the [stand-in Toadie](#the-stand-in-toadie): start the stack with its overlay. Without it those journeys skip
   locally and fail under `CI`.
+
+## The switches
+
+Agent access and telemetry are one switch each for the whole stack, and journeys need agents allowed and read the telemetry panel. A
+journey that turns a switch belongs in `tests/switches.spec.ts`, the Playwright project `switches`, which runs after `chromium`, one
+test at a time, and puts the switch back as it found it in `afterEach`. It may run beside `toadie-failing`, whose journeys therefore
+use neither agents nor the telemetry panel. On a stack that is not the suite's to set (as for Toadie, below) these journeys skip, and
+under `CI` they fail. Naming the file runs `chromium` first; to run these journeys alone, on a stack of the suite's own:
+
+```sh
+cd e2e && E2E_COMPOSE_PROJECT=hypatia-e2e npx playwright test --project=switches --no-deps
+```
 
 ## The stand-in Toadie
 
@@ -95,7 +111,7 @@ A journey uses `tests/toadieStub.ts`:
   hold back every journey that reads Toadie, and accepting a held reading makes Hypatia find every reference's entity again by name. The
   same holds for a save of the connection that changes it (switching reading off takes titles away from everybody, another choice of
   the relations that mean use changes who every page says uses what). Such a
-  journey belongs in `tests/toadie-failing.spec.ts`, the Playwright project `toadie-failing`, which runs after all the others, one test at
+  journey belongs in `tests/toadie-failing.spec.ts`, the Playwright project `toadie-failing`, which runs after `chromium`, one test at
   a time; it ends the failure and settles the reading (`settleReading`) in `finally`. The same holds for `POST /control/reset`, which drops
   what every journey added. Because the project depends on the rest, a failure there means it does not run, and naming the file runs the
   whole suite first: `npx playwright test toadie-failing --no-deps` runs it alone (with no other file, which would then run beside it).
@@ -132,6 +148,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`password-reveal-readiness.spec.ts`](scenarios/password-reveal-readiness.md): the one-time password is captured only once its dialog is ready.
 - [`users.spec.ts`](scenarios/users.md): an administrator manages users; a regular user has no management surface.
 - [`mail-settings.spec.ts`](scenarios/mail-settings.md): an administrator tests the typed mail settings, which arrive at their own address, saves another from address with no question and the next password reset carries it; a server that cannot be reached is said in words and asked about before a save, and going back saves nothing; no entry and no page for anybody else; the page and the dialog in Polish.
+- [`switches.spec.ts`](scenarios/switches.md): runs after the `chromium` project: an administrator turns agent access off after a question that says how many keys stop, a cancel changing nothing; a key that worked gets `404`, Integration clients says why and leads back to Settings, and turned on again the same key works; telemetry turned off is said by the panel, which leads to Settings, and turned on again the panel says neither that it is off nor that a process stopped reporting.
 - [`sso.spec.ts`](scenarios/sso.md): single sign-on through the stub identity provider (needs the overlay).
 - [`i18n.spec.ts`](scenarios/i18n.md): the language choice persists across reload and a fresh device.
 - [`integration-clients.spec.ts`](scenarios/integration-clients.md): an MCP key is created, used, hidden from non-admins and revoked, and a revoked key still leads to its waiting suggestions; a key that sees one of two databases finds that one only, with a link into the other as a number, and the same key follows each change an administrator makes to its scope and lists, a save over a change made meanwhile writing nothing.
@@ -161,7 +178,7 @@ restores it into the other and compares a content fingerprint (`k8s/BACKUP-RESTO
 - [`toadie-entity.spec.ts`](scenarios/toadie-entity.md): the page Toadie opens (`/toadie/<blueprint>/<identifier>`, a public address): what is linked to an entity in two groups, with classifications and owners, never redirecting; nothing linked yet, then a table linked from there; the sign-in round trip with an encoded slash, and a hard load.
 - [`toadie-reading.spec.ts`](scenarios/toadie-reading.md): what Hypatia reads of Toadie (needs the overlay): an entity found by searching is linked and followed through a rename, on the page as it stands after "Read now", with the page Toadie opens under the new identifier, the card saying why no owner follows (its team tied to none, then two teams); a deleted entity reads as gone with no link, and one made again under its name is linked beside it; a name Toadie does not have is not found until an entity of it appears; an ordinary person sees the state of the reading without its buttons, and a title of 200 characters fits a phone and passes axe.
 - [`toadie-agents.spec.ts`](scenarios/toadie-agents.md): what agents say about Toadie (needs the overlay): a write key's reference waits, the person sees the entity, the note and the owner that would follow and approves it, and the table has that owner; an unknown entity and a team are refused; the note of a suggested reference is rewritten while it is approved, and an owner other than the one Toadie names is approved after a warning and then waits for a decision; a suggested reference follows its entity through a rename, and approved together with another owner it says which one Toadie will name; a trusted key adds one at once, marked as an agent's, and removes it again.
-- [`toadie-failing.spec.ts`](scenarios/toadie-failing.md): runs after all the others: a refused key, then a Toadie that is away, each said in words with the last good names kept, and the recovery; an older Toadie is held back, seen by an ordinary person without the button, and accepted by an administrator; an administrator edits the connection in the app, where a wrong key fails its test, another address asks for the key, switching reading off and on acts at once and the key is in no answer, while an ordinary person is refused; a linked database shows who uses it with their team, and the list goes and comes back as the relations that mean use are changed, without a new reading.
+- [`toadie-failing.spec.ts`](scenarios/toadie-failing.md): runs after the `chromium` project: a refused key, then a Toadie that is away, each said in words with the last good names kept, and the recovery; an older Toadie is held back, seen by an ordinary person without the button, and accepted by an administrator; an administrator edits the connection in the app, where a wrong key fails its test, another address asks for the key, switching reading off and on acts at once and the key is in no answer, while an ordinary person is refused; a linked database shows who uses it with their team, and the list goes and comes back as the relations that mean use are changed, without a new reading.
 - [`overview.spec.ts`](scenarios/overview.md): the overview's tiles and classification counts lead to the filtered lists.
 - [`suggestions.spec.ts`](scenarios/suggestions.md): a write key's suggestions wait and look unconfirmed, are approved in bulk, rejected from the keyboard with a reason the agent reads, approved over a change by hand or edited, decided by a regular user; approving over one reason is refused when another came up while the dialog was open, until the person looks again; everything the filters find is counted and decided in one go; a trusted key applies at once and a write key's import leaves comments out; the Tables and Columns lists badge and filter what waits and lead to exactly those suggestions; an agent's owner for a table that has one waits as "from one to the other" and is approved as it is or with another owner picked; a person reopens a rejected suggestion, which waits again under its id, and the agent takes back another of its own; one that was rejected again while its reopening was being confirmed stays rejected, with the newer reason.
 - [`suggestion-mail.spec.ts`](scenarios/suggestion-mail.md): a person switches on the mail about waiting suggestions for themselves on the Suggestions page, it saves at once and survives a reload, an administrator cannot change it for them, and it fits a phone.

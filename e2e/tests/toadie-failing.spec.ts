@@ -33,8 +33,8 @@ import {
 } from "./toadieStub";
 
 // The journeys that make the stand-in Toadie fail or change the connection to it. Hypatia has ONE connection and ONE reading of Toadie
-// for everybody, so this file is a Playwright project of its own (`toadie-failing` in playwright.config.ts) that runs after every other
-// journey, one test at a time. Owns: per journey one throwaway database (e2e-toadie-fail-…, -held-…, -connection-…, -users-…) with a
+// for everybody, so this file is a Playwright project of its own (`toadie-failing` in playwright.config.ts) that runs after the
+// `chromium` project, one test at a time. Owns: per journey one throwaway database (e2e-toadie-fail-…, -held-…, -connection-…, -users-…) with a
 // source schema of its own, entities of the stand-in under a prefix of its own, a throwaway user in two of them, and while it runs the
 // reading and the connection; in `finally` the stand-in answers again, the connection is as it was found, nothing is held back and all
 // of it is removed.

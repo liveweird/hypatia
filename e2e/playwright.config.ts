@@ -14,6 +14,7 @@ const INSECURE_TLS = process.env.E2E_INSECURE_TLS === "1";
 if (INSECURE_TLS) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 
 const TOADIE_FAILING = "**/toadie-failing.spec.ts";
+const SWITCHES = "**/switches.spec.ts";
 
 export default defineConfig({
   testDir: "./tests",
@@ -44,15 +45,25 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: TOADIE_FAILING,
+      testIgnore: [TOADIE_FAILING, SWITCHES],
       use: { ...devices["Desktop Chrome"] },
     },
     // The journeys that make the stand-in Toadie fail or change the connection to it. Hypatia has one connection and one reading of
-    // Toadie for everybody, so they run after all the others and one at a time (README, "The stand-in Toadie"). `--no-deps` runs
+    // Toadie for everybody, so they run after those of `chromium` and one at a time (README, "The stand-in Toadie"). `--no-deps` runs
     // them alone.
     {
       name: "toadie-failing",
       testMatch: TOADIE_FAILING,
+      dependencies: ["chromium"],
+      workers: 1,
+      use: { ...devices["Desktop Chrome"] },
+    },
+    // The journeys that turn agent access and telemetry off. Each is one switch for the whole stack, and journeys of `chromium`
+    // need agents allowed and read the telemetry panel, so these run after it and one at a time (README, "The switches").
+    // `--no-deps` runs them alone.
+    {
+      name: "switches",
+      testMatch: SWITCHES,
       dependencies: ["chromium"],
       workers: 1,
       use: { ...devices["Desktop Chrome"] },

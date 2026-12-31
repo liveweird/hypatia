@@ -3,7 +3,7 @@
 - **Spec**: [tests/toadie-failing.spec.ts](../tests/toadie-failing.spec.ts)
 - **Actors**: the seed administrator, and in the second and third journeys a throwaway user who is no administrator
 - **Owns** (exclusive server-side state): **the one connection to Toadie and the one reading of it**, which are everybody's, so the file
-  is the Playwright project `toadie-failing`: it runs after all other journeys, one test at a time. Also one throwaway database per
+  is the Playwright project `toadie-failing`: it runs after the `chromium` project, one test at a time. Also one throwaway database per
   journey (`e2e-toadie-fail-…`, `-held-…`, `-connection-…`, `-users-…`), entities of the stand-in under a prefix of the journey's own and
   a throwaway user. In `finally` the stand-in answers again, the connection is saved as it was found, a held reading is accepted, and all
   of it is removed. The stack needs the overlay `e2e/compose.toadie.yaml`, as in [toadie-reading.md](toadie-reading.md).
