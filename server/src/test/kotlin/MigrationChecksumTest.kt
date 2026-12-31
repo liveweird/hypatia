@@ -56,6 +56,7 @@ class MigrationChecksumTest {
             "V34__add_toadie_ids_era.sql" to 258916730,
         "V35__create_mail_settings.sql" to -1817151686,
         "V36__create_app_switches.sql" to 1133791062,
+        "V37__create_sso_settings.sql" to -744976612,
     )
 
     @Test

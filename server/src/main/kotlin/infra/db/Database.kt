@@ -6,6 +6,8 @@ import ch.nokillswit.auth.AuthSessionService
 import ch.nokillswit.auth.AuthSessionServiceKey
 import ch.nokillswit.auth.PasswordResetService
 import ch.nokillswit.auth.PasswordResetServiceKey
+import ch.nokillswit.auth.sso.SsoSettingsService
+import ch.nokillswit.auth.sso.SsoSettingsServiceKey
 import ch.nokillswit.catalog.AssetService
 import ch.nokillswit.catalog.AssetServiceKey
 import ch.nokillswit.catalog.ClassificationService
@@ -351,6 +353,7 @@ suspend fun Application.configureDatabase() {
             .also { require(it in 1..3600) { "Password reset TTL must be between 1 and 3600 seconds" } } * 1000,
     ))
     publishMail(database)
+    attributes.put(SsoSettingsServiceKey, SsoSettingsService(database, attributes[FieldCipherKey], developmentMode))
     attributes.put(AppSwitchServiceKey, AppSwitchService(database))
     publishCatalog(database)
 }

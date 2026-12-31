@@ -2,6 +2,7 @@ package ch.nokillswit.infra.db
 
 import ch.nokillswit.auth.hashPassword
 import ch.nokillswit.auth.passwordValidationError
+import ch.nokillswit.auth.sso.settleSsoSettings
 import ch.nokillswit.catalog.DatabaseServiceKey
 import ch.nokillswit.infra.crypto.LocalKeysKey
 import ch.nokillswit.infra.removedVariablesWarning
@@ -45,6 +46,7 @@ suspend fun Application.configureBootstrap() {
     settleCatalog()
     settleToadieConnection()
     settleMailSettings()
+    settleSsoSettings()
     log.info(agentAccessAtStart(attributes[AppSwitchServiceKey].isOn(AppSwitch.AGENT_ACCESS)))
 
     val adminInitialPassword = environment.config
