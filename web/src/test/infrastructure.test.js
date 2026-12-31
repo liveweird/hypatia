@@ -28,12 +28,15 @@ const dockerfileSource = readFileSync(resolve(repoRoot, "Dockerfile"), "utf8");
 const dependabotSource = readFileSync(resolve(repoRoot, ".github/dependabot.yml"), "utf8");
 const appDeploymentSource = readFileSync(resolve(repoRoot, "k8s/app-deployment.yaml"), "utf8");
 const applicationYamlSource = readFileSync(resolve(repoRoot, "server/src/main/resources/application.yaml"), "utf8");
+const removedVariablesSource = readFileSync(resolve(repoRoot, "server/src/main/kotlin/infra/RemovedVariables.kt"), "utf8");
+const e2eSsoSetupSource = readFileSync(resolve(repoRoot, "e2e/tests/ssoSetup.ts"), "utf8");
 const openTelemetrySource = readFileSync(resolve(repoRoot, "core/src/commonMain/kotlin/OpenTelemetry.kt"), "utf8");
 const postgresDeploymentSource = readFileSync(resolve(repoRoot, "k8s/postgres-deployment.yaml"), "utf8");
 const appServiceSource = readFileSync(resolve(repoRoot, "k8s/app-service.yaml"), "utf8");
 const postgresServiceSource = readFileSync(resolve(repoRoot, "k8s/postgres-service.yaml"), "utf8");
 const networkPoliciesSource = readFileSync(resolve(repoRoot, "k8s/network-policies.yaml"), "utf8");
 const secretTemplateSource = readFileSync(resolve(repoRoot, "k8s/templates/secret.yaml"), "utf8");
+const appIngressSource = readFileSync(resolve(repoRoot, "k8s/templates/app-ingress.yaml"), "utf8");
 const cryptoSource = readFileSync(resolve(repoRoot, "server/src/main/kotlin/infra/crypto/Crypto.kt"), "utf8");
 const fixupWorkflowSource = readFileSync(resolve(repoRoot, ".github/workflows/dependabot-gradle-fixup.yml"), "utf8");
 const serverBuildSource = readFileSync(resolve(repoRoot, "server/build.gradle.kts"), "utf8");
@@ -506,16 +509,21 @@ describe("deployment and verification safety defaults", () => {
     const dockerfileNode = dockerfileSource.match(/^FROM (?:--platform=\$BUILDPLATFORM )?node:(\d+)-alpine@sha256:[0-9a-f]{64} AS web$/m)?.[1];
     expect(dockerfileNode).toBeTruthy();
     expect(overlay.services["stub-idp"].image).toMatch(new RegExp(`^node:${dockerfileNode}-alpine@sha256:[0-9a-f]{64}$`));
-    expect(Object.keys(overlay.services).sort()).toEqual(["app", "stub-idp"]);
+    // The overlay adds the stub and gives the app no setting and no dependency: the suite connects the stack through the API.
+    expect(Object.keys(overlay.services)).toEqual(["stub-idp"]);
     for (const service of Object.values(overlay.services)) expect(service).not.toHaveProperty("container_name");
     // Loopback only, like every demo service.
     for (const port of overlay.services["stub-idp"].ports) expect(port).toMatch(/^127\.0\.0\.1:/);
-    // The stub's issuer is the app's SSO_ISSUER, and the app waits for the stub.
-    expect(overlay.services["stub-idp"].environment.STUB_IDP_ISSUER).toBe(overlay.services.app.environment.SSO_ISSUER);
-    expect(overlay.services.app.depends_on["stub-idp"].condition).toBe("service_healthy");
-    // One variable feeds both ends of the sign-out round trip: the stub's registered post-logout redirect and the app's own (blank = derived).
-    expect(overlay.services["stub-idp"].environment.STUB_IDP_POST_LOGOUT_REDIRECT_URIS).toContain("${SSO_POST_LOGOUT_REDIRECT_URI:-");
-    expect(overlay.services.app.environment.SSO_POST_LOGOUT_REDIRECT_URI).toBe("${SSO_POST_LOGOUT_REDIRECT_URI:-}");
+    // What the suite saves in the settings is what the stub serves: the issuer under the stub's service name at its port, and
+    // the one client. The setup finds the stub by its service name and waits for it, since the app does not.
+    const stub = overlay.services["stub-idp"].environment;
+    expect(stub.STUB_IDP_ISSUER).toBe("http://stub-idp:${STUB_IDP_PORT:-18090}");
+    expect(e2eSsoSetupSource).toContain('`http://stub-idp:${new URL(SSO_STUB).port || "18090"}`');
+    expect(e2eSsoSetupSource).toContain(`const CLIENT_ID = "${stub.STUB_IDP_CLIENT_ID}";`);
+    expect(e2eSsoSetupSource).toContain(`const CLIENT_SECRET = "${stub.STUB_IDP_CLIENT_SECRET}";`);
+    expect(e2eSsoSetupSource).toContain('projectRunsService("stub-idp")');
+    // The stub's registered sign-out addresses have a variable of their own, for a stack on other ports.
+    expect(stub.STUB_IDP_POST_LOGOUT_REDIRECT_URIS).toBe("${STUB_IDP_POST_LOGOUT_REDIRECT_URIS:-http://localhost:8092/login}");
     // The healthcheck names the IPv4 loopback: alpine's `localhost` is ::1 first and busybox wget never falls back.
     expect(overlay.services["stub-idp"].healthcheck.test.join(" ")).toContain("http://127.0.0.1:");
     // The overlay relies on the base file running the app in development mode (the only mode accepting an http issuer).
@@ -738,29 +746,17 @@ describe("deployment and verification safety defaults", () => {
     expect(env.find((entry) => entry.name === "OTEL_EXPORTER_OTLP_ENDPOINT")).toBeUndefined();
   });
 
-  it("keeps SSO opt-in: every k8s SSO key is optional, the client secret comes from the Secret, and the base compose stack has none", () => {
-    const env = parse(appDeploymentSource).spec.template.spec.containers[0].env;
-    const sso = env.filter((entry) => entry.name.startsWith("SSO_"));
-    expect(sso.map((entry) => entry.name).sort()).toEqual([
-      "SSO_ALLOWED_EMAIL_DOMAINS",
-      "SSO_CLIENT_ID",
-      "SSO_CLIENT_SECRET",
-      "SSO_ENABLED",
-      "SSO_ISSUER",
-      "SSO_LABEL",
-      "SSO_POST_LOGOUT_REDIRECT_URI",
-      "SSO_REDIRECT_URI",
-      "SSO_SCOPES",
-    ]);
-    for (const entry of sso) {
-      const ref = entry.valueFrom.secretKeyRef ?? entry.valueFrom.configMapKeyRef;
-      expect(ref.optional, entry.name).toBe(true);
-      expect(ref.key).toBe(entry.name);
-      expect(ref.name).toBe(entry.name === "SSO_CLIENT_SECRET" ? "hypatia-secrets" : "hypatia-config");
+  it("sets single sign-on in the app, not in the deployment", () => {
+    // The nine names are the server's list of what it no longer reads. None is in anything a deployment or CI is made of,
+    // comments included.
+    const names = [...removedVariablesSource.matchAll(/"(SSO_[A-Z_]+)"/g)].map(([, name]) => name);
+    expect(names).toHaveLength(9);
+    const removed = new RegExp(`(?<![A-Z_])(${names.join("|")})(?![A-Z_])`);
+    const overlays = [ssoOverlaySource, toadieOverlaySource, redisOverlaySource, pgTlsOverlaySource];
+    const kubernetes = [appDeploymentSource, secretTemplateSource, appIngressSource];
+    for (const source of [composeSource, ...overlays, ...kubernetes, e2eSource, dockerfileSource, applicationYamlSource]) {
+      expect(source).not.toMatch(removed);
     }
-    expect(sso.find((entry) => entry.name === "SSO_CLIENT_SECRET").valueFrom).toHaveProperty("secretKeyRef");
-    // SSO exists in compose only through the e2e overlay.
-    expect(composeSource).not.toContain("SSO_");
   });
 
   it("sets mail in the app, not in the deployment", () => {

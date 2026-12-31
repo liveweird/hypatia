@@ -7,7 +7,8 @@
 # so it skips templates/ and can never clobber a substituted host. Apply it explicitly, last:
 #   sed "s#hypatia.example.com#$HOST#g" k8s/templates/app-ingress.yaml | kubectl apply -f -
 # (No host name is baked into the deployment: the links in mail start with the public address of the app's mail settings, and
-# single sign-on returns to SSO_REDIRECT_URI of the hypatia-config ConfigMap. Keep both, this host and the certificate SAN in step.)
+# the redirect address of single sign-on is made from it at the test sign-in. Keep that address, this host and the certificate
+# SAN in step.)
 #
 # ⚠ CONTROLLER RETIREMENT: community ingress-nginx was RETIRED in March 2026 (Kubernetes Steering
 # + Security Response Committees, https://kubernetes.io/blog/2026/01/29/ingress-nginx-statement/) —
@@ -28,10 +29,10 @@
 #   - The controller OVERWRITES Strict-Transport-Security (configmap `hsts`,
 #     `hsts-include-subdomains`, default on/on) — HSTS policy is configured there, not in the app.
 #
-# Placeholders to keep in step (all three carry the deployment's real hostname): the host below
-# (twice), the public address in the app's mail settings, SSO_REDIRECT_URI in the `hypatia-config` ConfigMap where SSO is on
-# (created out-of-band, consumed by app-deployment.yaml), and the certificate SAN in the `hypatia-tls` Secret
-# (k8s/templates/tls-secret.yaml has the self-signed recipe and the cert-manager alternative).
+# Placeholders to keep in step (each carries the deployment's real hostname): the host below (twice), the public address in
+# the app's mail settings, and the certificate SAN in the `hypatia-tls` Secret (k8s/templates/tls-secret.yaml has the
+# self-signed recipe and the cert-manager alternative). Where single sign-on is on, a new hostname also takes a new test
+# sign-in and the new addresses registered at the identity provider.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

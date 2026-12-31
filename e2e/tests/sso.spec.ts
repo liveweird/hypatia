@@ -14,8 +14,9 @@ import {
 import type { APIRequestContext, Page } from "@playwright/test";
 
 // Single sign-on through the stub identity provider (e2e/stub-idp, started by the compose overlay
-// e2e/compose.sso.yaml). The stack must have SSO on; GET /api/v1/login/options says whether it
-// does. Locally the journeys skip themselves on a stack without it; under CI they FAIL instead
+// e2e/compose.sso.yaml). The global setup switches it on through the API (tests/ssoSetup.ts), with an
+// account for whoever signs in first; GET /api/v1/login/options says whether it is on.
+// Locally the journeys skip themselves on a stack without it; under CI they FAIL instead
 // (the Mailpit pattern in mfa.spec.ts), so a workflow that loses the overlay cannot go green.
 // The login-page strings below are the EN `auth.ssoSignIn` / `auth.ssoError.*` / `auth.signedOut` values.
 // The stub REMEMBERS the identity it signed in (a session cookie, like a real provider) and only
@@ -31,7 +32,7 @@ async function requireSso(request: APIRequestContext): Promise<void> {
   const response = await request.get("/api/v1/login/options");
   const sso = response.ok() ? ((await response.json()) as { sso: unknown }).sso : null;
   if (process.env.CI) expect(sso, "CI must run the stack with the SSO overlay (e2e/compose.sso.yaml)").not.toBeNull();
-  test.skip(!sso, "SSO is not enabled on this stack (e2e/compose.sso.yaml) — the sign-in is unobservable");
+  test.skip(!sso, "Single sign-on is off: it needs the stub (e2e/compose.sso.yaml) and a stack that is the suite's to set");
 }
 
 /** A collision-free identity; the email carries the e2e marker like every throwaway account. */

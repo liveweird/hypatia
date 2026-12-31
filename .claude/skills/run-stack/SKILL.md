@@ -34,12 +34,12 @@ The manifests in `k8s/` are the local-proof reference for a TLS-terminating ingr
    `k8s/network-policies.yaml` comes with it: only the app reaches PostgreSQL, only the `ingress-nginx` controller (namespace and pod labels) reaches the app. Another controller needs both selectors changed first; OrbStack's built-in Kubernetes may not enforce NetworkPolicies without a plugin that does (Calico, Cilium). The rules and the check: `.claude/docs/security.md` "Network policies".
 5. After rebuilding the image: `kubectl -n hypatia rollout restart deployment/app`.
 
-The Ingress host (twice), the public address in the app's mail settings, `SSO_REDIRECT_URI` where SSO is on and the certificate SAN must agree. The Deployment runs production mode with `HTTP_BEHIND_PROXY=true` and `HTTP_PROXY_HOPS=1`. Probes use `/healthz` (liveness, never touches the database) and `/readyz` (readiness: `SELECT 1`, bounded to 2 s, `plugins/Health.kt`), and every probe sends `X-Forwarded-Proto: https`, because production mode answers a plain-HTTP request with a redirect the kubelet would follow into a refused port. The `startupProbe` (30 x 5 s) must stay above Ktor's startup timeout, which covers Flyway waiting for PostgreSQL (`.claude/docs/persistence.md` "Cold start: Flyway waits for PostgreSQL"; pinned by `web/src/test/infrastructure.test.js`). For pod-direct API checks send `-H 'X-Forwarded-Proto: https'`.
+The Ingress host (twice), the public address in the app's mail settings and the certificate SAN must agree; where single sign-on is on, a new host also takes a new test sign-in and the new addresses at the identity provider. The Deployment runs production mode with `HTTP_BEHIND_PROXY=true` and `HTTP_PROXY_HOPS=1`. Probes use `/healthz` (liveness, never touches the database) and `/readyz` (readiness: `SELECT 1`, bounded to 2 s, `plugins/Health.kt`), and every probe sends `X-Forwarded-Proto: https`, because production mode answers a plain-HTTP request with a redirect the kubelet would follow into a refused port. The `startupProbe` (30 x 5 s) must stay above Ktor's startup timeout, which covers Flyway waiting for PostgreSQL (`.claude/docs/persistence.md` "Cold start: Flyway waits for PostgreSQL"; pinned by `web/src/test/infrastructure.test.js`). For pod-direct API checks send `-H 'X-Forwarded-Proto: https'`.
 
 - The database password lives inside PostgreSQL once the volume is initialised. Rotate it in both places (`ALTER ROLE` + new Secret + restart), never by deleting the volume.
 - `DATA_ENCRYPTION_KEY` must be kept: without it the stored connection passwords, the key of Toadie, the mail password and the client secrets of single sign-on cannot be decrypted (`k8s/BACKUP-RESTORE.md`).
 - Teardown: `kubectl delete -f k8s/` removes the workloads and the database volume. To stop but keep the data: `kubectl -n hypatia scale deployment app postgres --replicas=0`.
-- Agent access (MCP) and telemetry have no setting in the ConfigMap: an administrator switches them in the app, under **Settings**, without a restart (agent access starts off; `.claude/docs/integration-api.md`).
+- Agent access (MCP), telemetry and single sign-on have no setting in the ConfigMap: an administrator sets them in the app, under **Settings**, without a restart (agent access and single sign-on start off; agents: `.claude/docs/integration-api.md`; single sign-on: "Enable Okta SSO" below).
 - Growing an existing claim: before re-applying `k8s/` to a claim created with a smaller request, follow `k8s/BACKUP-RESTORE.md`, confirm the StorageClass allows expansion and take a verified backup.
 
 ### Image
@@ -48,32 +48,26 @@ The root `Dockerfile` has three stages: Node builds `web/dist`; a JDK stage runs
 
 ## Enable Okta SSO
 
-SSO is off by default (`SSO_ENABLED`) and adds a "Sign in with Okta" button above the password form; password login keeps working. The server contract, the boot refusals and the accepted risks are in `.claude/docs/security.md` "SSO login (OIDC)": read it before changing anything below.
+Single sign-on is set in the app, not in the deployment: an administrator fills in a form, tests it and switches it on. No variable, no ConfigMap key and no restart. It starts off; while on, "Sign in with <label>" stands above the password form, and password login keeps working. The server contract and the accepted risks are in `.claude/docs/security.md` "SSO login (OIDC)": read it before changing anything below.
 
-**1. Okta admin console.** Applications > Create App Integration > OIDC > Web Application.
+**1. Before.** The public address (**Settings → Outgoing mail**, with or without a mail server) is the address people open Hypatia at: the redirect address is made from it. Production needs https; plain http only with `KTOR_DEVELOPMENT=true`. Switching on needs an administrator who has a password.
+
+**2. Okta admin console.** Applications > Create App Integration > OIDC > Web Application.
 
 - Grant type: Authorization Code. Enable **Require PKCE** (the server always sends S256).
-- Sign-in redirect URI: `https://<host>/api/v1/login/sso/callback`, exactly, with the address people open Hypatia at. Production needs https; plain http only with `KTOR_DEVELOPMENT=true`.
-- Sign-out redirect URI: `https://<host>/login` (or `SSO_POST_LOGOUT_REDIRECT_URI`). Sign-out sends the browser to Okta's end-session endpoint; an unregistered URI shows an Okta error page there.
-- Assignments decide who can sign in at all, because an account is created on first sign-in for any admitted user. Assign deliberately and also set `SSO_ALLOWED_EMAIL_DOMAINS` (blank = any domain, logged as a boot warning).
+- Sign-in redirect URI: `https://<host>/api/v1/login/sso/callback`, exactly.
+- Sign-out redirect URI: `https://<host>/login`. Sign-out sends the browser to Okta's end-session endpoint; an unregistered URI shows an Okta error page there. The form shows both addresses, to copy.
+- Assignments decide who can sign in at all. With **Create an account at the first sign-in** on, any admitted user gets an account: assign deliberately and list the admitted e-mail domains in the form (none = any domain, a warning at each start).
 - Copy the client id and secret from the General tab.
 
-**2. Issuer.** `https://<org>.okta.com/oauth2/default` or `https://<org>.okta.com`; it must equal the `issuer` in `<issuer>/.well-known/openid-configuration` byte for byte.
+**3. The form** (**Settings → Single sign-on**, administrators only).
 
-**3. Configuration.** Required once enabled: `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET` and `SSO_REDIRECT_URI` (there is no default: the app does not start without it). Optional: `SSO_LABEL` (default `Okta`), `SSO_SCOPES` (default `openid email profile`), `SSO_ALLOWED_EMAIL_DOMAINS`, `SSO_POST_LOGOUT_REDIRECT_URI`. An incomplete set makes the app refuse to start; read the boot log, do not work around it.
+- Issuer: `https://<org>.okta.com/oauth2/default` or `https://<org>.okta.com`; it must equal the `issuer` in `<issuer>/.well-known/openid-configuration` byte for byte.
+- Client ID and client secret (the secret is never shown again; leave it blank to keep it).
+- Label (`Okta`), scopes (`openid email profile`), admitted e-mail domains, and whether an account is created at the first sign-in (off at first: somebody without an account is then refused).
+- Save, press **Test sign-in**, and then switch it on. The test goes through Okta, signs nobody in and creates no account; the values that pass it are the ones people sign in with. A later change of the issuer, client ID, secret, scopes or public address waits for a new test, and people go on signing in with what passed last.
 
-- Compose: add the variables to the `app` service's `environment` (or an untracked override). Never commit the client secret.
-- Kubernetes: the Deployment reads all keys as optional. Patch without replacing the other keys:
-
-  ```bash
-  kubectl -n hypatia patch configmap hypatia-config --type merge -p \
-    '{"data":{"SSO_ENABLED":"true","SSO_ISSUER":"https://<org>.okta.com/oauth2/default","SSO_CLIENT_ID":"<client-id>","SSO_REDIRECT_URI":"https://<host>/api/v1/login/sso/callback","SSO_ALLOWED_EMAIL_DOMAINS":"example.com"}}'
-  kubectl -n hypatia patch secret hypatia-secrets --type merge -p \
-    "{\"stringData\":{\"SSO_CLIENT_SECRET\":\"<client-secret>\"}}"
-  kubectl -n hypatia rollout restart deployment/app
-  ```
-
-**4. Verify.** `curl -s https://<host>/api/v1/login/options` answers `{"sso":{"label":"Okta"}}` when on and `{"sso":null}` when off. An ADMIN account, and an account with email MFA, is never linked to an Okta email: it keeps password login. Keep at least one ADMIN with a password so admin access survives an Okta outage.
+**4. Verify.** `curl -s https://<host>/api/v1/login/options` answers `{"sso":{"label":"Okta"}}` when on and `{"sso":null}` when off (another instance may answer 5 s late). An ADMIN account, and an account with email MFA, is never linked to an Okta email: it keeps password login. The last administrator with a password can be neither deleted nor demoted, so admin access survives an Okta outage as long as that password is known.
 
 **Sign-out check (manual, against the real tenant; the stub cannot prove Okta's behaviour).** With the sign-out redirect URI registered:
 1. Sign in through Okta, sign out: you land on `/login` with the signed-out banner, and the next "Sign in with Okta" asks for credentials.
@@ -84,17 +78,19 @@ SSO is off by default (`SSO_ENABLED`) and adds a "Sign in with Okta" button abov
 **Unlinking an identity.** The Users list's Operations menu has **Unlink SSO identity** (not on your own row). It clears the stored subject and ends the account's sessions.
 - New Okta subject, same email: unlink; the next sign-in links by email again.
 - Detach for good: first enable email MFA on the account (or unassign the person in Okta), then unlink; otherwise the next sign-in re-links it. A passwordless ADMIN or MFA account cannot be unlinked until it has a password (`409`).
-- Re-admit an identity blocked by deleting its user: find the refused attempt's `login.sso_failure` event (`reason=account_deleted`, with `userId`) in the log, then `curl -X DELETE -H "Authorization: Bearer <admin access token>" https://<host>/api/v1/users/<userId>/sso` (204). The next sign-in creates a fresh account.
+- Re-admit an identity blocked by deleting its user: find the refused attempt's `login.sso_failure` event (`reason=account_deleted`, with `userId`) in the log, then `curl -X DELETE -H "Authorization: Bearer <admin access token>" https://<host>/api/v1/users/<userId>/sso` (204). The next sign-in creates a fresh account where accounts are created at a first sign-in.
 
-**Local proof without Okta.** `e2e/compose.sso.yaml` adds a stub OIDC provider (`e2e/stub-idp/server.mjs`, port 18090) and turns SSO on. Use it on a disposable project from the repo root:
+**Local proof without Okta.** `e2e/compose.sso.yaml` adds a stub OIDC provider (`e2e/stub-idp/server.mjs`, port 18090) and gives the app no setting. The suite's global setup sets the stack to it through the API (`e2e/tests/ssoSetup.ts`). Use it on a disposable project from the repo root:
 
 ```bash
-docker compose -p hypatia-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build
-cd e2e && npx playwright test tests/sso.spec.ts
+docker compose -p hypatia-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml up -d --build --wait
+(cd e2e && E2E_COMPOSE_PROJECT=hypatia-sandbox npx playwright test tests/sso.spec.ts)
 docker compose -p hypatia-sandbox -f docker-compose.yaml -f e2e/compose.sso.yaml down --volumes --remove-orphans
 ```
 
-`sso.spec.ts` skips itself when SSO is off and fails under `CI`. The base file's fixed container names and ports mean a second project cannot run beside the long-lived stack unchanged: add an untracked override that renames the containers and shifts the ports (and set `STUB_IDP_PORT`, `SSO_REDIRECT_URI`, `SSO_POST_LOGOUT_REDIRECT_URI` and `E2E_BASE_URL` to match), and never `down -v` the default project.
+By hand instead: public address `http://localhost:8092`, issuer `http://stub-idp:18090`, client ID `hypatia-e2e`, client secret `e2e-only-not-a-secret`.
+
+`sso.spec.ts` skips itself when SSO is off and fails under `CI`. The base file's fixed container names and ports mean a second project cannot run beside the long-lived stack unchanged: add an untracked override that renames the containers and shifts the ports, set `E2E_BASE_URL`, `E2E_MAILPIT_URL` and `STUB_IDP_POST_LOGOUT_REDIRECT_URIS` (`<E2E_BASE_URL>/login`) to match (for another port of the stub also `STUB_IDP_PORT` and `E2E_SSO_STUB_URL`), and never `down -v` the default project.
 
 ## Reproducibility: what is pinned
 

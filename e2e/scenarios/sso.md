@@ -9,7 +9,9 @@
   mutated; the seed admin is only used to look at and clean up those accounts.
 
 *Needs the stack to run with the SSO overlay (`docker compose -f docker-compose.yaml -f
-e2e/compose.sso.yaml up -d --build`, which the CI workflow does). Each scenario skips itself when
+e2e/compose.sso.yaml up -d --build`, which the CI workflow does). The suite's global setup then sets
+single sign-on to the stub through the API and switches it on, with an account for whoever signs in
+first (`tests/ssoSetup.ts`, `e2e/README.md`). Each scenario skips itself when
 `GET /api/v1/login/options` answers `{"sso":null}`; under `CI` it fails instead, so a workflow
 that loses the overlay cannot go green (the Mailpit rule in `mfa.md`).*
 
@@ -93,8 +95,12 @@ provider does); only Hypatia's sign-out, through the provider's end-session endp
 
 - **Every refusal and token defect** (bad signature, wrong audience/nonce/issuer, expired token,
   unverified email, replayed state or hand-off, MFA accounts, domain allow-list, the race on a
-  first sign-in) - server-tested (`SsoLoginTest`, `IdTokenVerifierTest`, `SsoStoresTest`,
-  `SsoConfigTest`); the stub never misbehaves on purpose.
+  first sign-in, no account where none is created at a first sign-in) - server-tested
+  (`SsoLoginTest`, `IdTokenVerifierTest`, `SsoStoresTest`); the stub never misbehaves on purpose.
+- **The settings and their test sign-in** (what a save and a switch-on refuse, what runs while it is
+  off, the addresses that may be called) - server-tested (`SsoSettingsRulesTest`,
+  `SsoSettingsServiceTest`, `SsoSettingsTestFlowTest`, `SsoGateTest`, `SsoAddressRuleTest`,
+  `OperatorHttpSitesTest`); the global setup drives the test sign-in once.
 - **Releasing a deleted account's identity** (`DELETE /api/v1/users/<id>/sso` against a soft-deleted
   row, the id taken from the `login.sso_failure` event), self-unlink, the not-linked 404 and the
   `409` refusing a passwordless ADMIN or MFA-enabled account - server-tested (`SsoUnlinkTest`); the Users list never shows a deleted row, so there is no UI to

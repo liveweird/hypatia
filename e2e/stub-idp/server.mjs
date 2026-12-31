@@ -17,7 +17,7 @@
 // Env:
 //   STUB_IDP_PORT           listen port                                   (default 18090)
 //   STUB_IDP_ISSUER         the `iss` claim AND the in-network origin the app calls for
-//                           /token and /jwks; must equal the app's SSO_ISSUER
+//                           /token and /jwks; must equal the issuer in the app's single sign-on settings
 //                                                                         (default http://stub-idp:18090)
 //   STUB_IDP_PUBLIC_URL     the browser-facing origin of /authorize       (default http://localhost:18090)
 //   STUB_IDP_CLIENT_ID / STUB_IDP_CLIENT_SECRET   the one registered confidential client

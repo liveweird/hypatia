@@ -95,67 +95,8 @@ spec:
               value: "true"
             - name: HTTP_PROXY_HOPS
               value: "1"
-            # Single sign-on (OIDC, Okta) is opt-in and ships off. Every key is optional: a missing
-            # ConfigMap/key keeps SSO disabled (the server's default). To enable, set SSO_ENABLED="true"
-            # plus SSO_ISSUER, SSO_CLIENT_ID and SSO_REDIRECT_URI in `hypatia-config` (SSO_SCOPES,
-            # default "openid email profile", is optional) and SSO_CLIENT_SECRET
-            # in `hypatia-secrets` (k8s/templates/secret.yaml), then restart; an incomplete set makes the
-            # app refuse to start. The runbook is .claude/skills/run-stack/SKILL.md "Enable Okta SSO";
-            # the rules are .claude/docs/security.md "SSO login (OIDC)".
-            - name: SSO_ENABLED
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_ENABLED
-                  optional: true
-            - name: SSO_LABEL
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_LABEL
-                  optional: true
-            - name: SSO_ISSUER
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_ISSUER
-                  optional: true
-            - name: SSO_CLIENT_ID
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_CLIENT_ID
-                  optional: true
-            - name: SSO_REDIRECT_URI
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_REDIRECT_URI
-                  optional: true
-            - name: SSO_POST_LOGOUT_REDIRECT_URI
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_POST_LOGOUT_REDIRECT_URI
-                  optional: true
-            - name: SSO_SCOPES
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_SCOPES
-                  optional: true
-            - name: SSO_ALLOWED_EMAIL_DOMAINS
-              valueFrom:
-                configMapKeyRef:
-                  name: hypatia-config
-                  key: SSO_ALLOWED_EMAIL_DOMAINS
-                  optional: true
-            - name: SSO_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: hypatia-secrets
-                  key: SSO_CLIENT_SECRET
-                  optional: true
+            # Single sign-on has no setting here: an administrator sets it in the app, under Settings, and
+            # switches it on after a test sign-in (.claude/skills/run-stack/SKILL.md "Enable Okta SSO").
             # Outbound email has no setting here: an administrator sets it in the app. Until then production mode sends none.
             # OpenTelemetry passthrough. The literals equal the code's
             # own defaults (core/.../OpenTelemetry.kt), so they change nothing until edited. To ship

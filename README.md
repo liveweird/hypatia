@@ -151,14 +151,14 @@ foreign keys only: comments and lineage (`derivedFrom`) are left out and counted
 Every setting is an environment variable with its default and reason in
 [application.yaml](server/src/main/resources/application.yaml). A production deployment (`KTOR_DEVELOPMENT=false`) must set `POSTGRES_PASSWORD`,
 `JWT_SECRET`, `DATA_ENCRYPTION_KEY` and `ADMIN_INITIAL_PASSWORD`, and refuses to start on a blank or demo value. Mail is set in the
-app ("Mail" above), and so is
-whether agent access and telemetry are on (**Settings**). Keep
+app ("Mail" above), and so are
+single sign-on over OpenID Connect and whether agent access and telemetry are on (**Settings**). Keep
 `DATA_ENCRYPTION_KEY` with your backups: it encrypts the passwords of the catalogued databases, each sealed with the settings of its
 connection, the key of Toadie, sealed with its server address, the password of the mail server and the two client secrets of single
 sign-on (as entered and in use), each sealed with the settings it belongs to (on a local stack see "Keys" below). On a PostgreSQL of
 your own set a `temp_file_limit`, so that a heavy query cannot fill its disk ([persistence.md](.claude/docs/persistence.md)
-"Temporary files"). Kubernetes manifests are in `k8s/`, single sign-on over OpenID Connect is described in
-[security.md](.claude/docs/security.md).
+"Temporary files"). Kubernetes manifests are in `k8s/`; the rules of single sign-on are in
+[security.md](.claude/docs/security.md) "SSO login (OIDC)".
 
 Hypatia works with [Toadie](https://github.com/liveweird/toadie) without any setting of its deployment: an administrator sets the
 connection in the app, under **Integration clients**, on the card **Reading Toadie**, and a change takes effect at once, without a
@@ -258,6 +258,29 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
 
+### Upgrading to 0.36.0
+
+- **Single sign-on is set in the app.** `SSO_ENABLED`, `SSO_LABEL`, `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`,
+  `SSO_REDIRECT_URI`, `SSO_POST_LOGOUT_REDIRECT_URI`, `SSO_SCOPES` and `SSO_ALLOWED_EMAIL_DOMAINS` are no longer read, and nothing is
+  copied from them. A start names those that are still set.
+- **Single sign-on is off after the upgrade**, also where it was on. It comes back when an administrator who has a password fills in
+  **Settings → Single sign-on**, presses **Test sign-in** and then switches it on. Until then people who have no password cannot sign
+  in.
+- **Before upgrading**, make sure that one administrator has a password and can sign in with it. Note the values of your variables, and
+  have the client secret at hand (your identity provider shows it, or makes a new one).
+- **Set the public address first** (**Settings → Outgoing mail**), the address people open Hypatia at. It works without a mail server.
+  Register at your identity provider, exactly:
+  - redirect address: `<public address>/api/v1/login/sso/callback`,
+  - sign-out address: `<public address>/login`.
+- **Accounts are no longer created at a first sign-in** unless you switch that on in the form, where it is off at first.
+- **Delete the old values** from your `.env` or compose override, the client secret above all. On Kubernetes, from the Secret and the
+  ConfigMap (a key that is not there is left alone):
+
+  ```sh
+  kubectl -n hypatia patch secret hypatia-secrets --type merge -p '{"data":{"SSO_CLIENT_SECRET":null}}'
+  kubectl -n hypatia patch configmap hypatia-config --type merge -p '{"data":{"SSO_ENABLED":null,"SSO_LABEL":null,"SSO_ISSUER":null,"SSO_CLIENT_ID":null,"SSO_REDIRECT_URI":null,"SSO_POST_LOGOUT_REDIRECT_URI":null,"SSO_SCOPES":null,"SSO_ALLOWED_EMAIL_DOMAINS":null}}'
+  ```
+
 ### Upgrading to 0.35.0
 
 - **Agent access and telemetry are switched in the app.** `INTEGRATION_ENABLED` and `TELEMETRY_ENABLED` are no longer read, and
@@ -280,8 +303,6 @@ Everybody is signed out once, because the signing secret is new.
 - **Before upgrading a production deployment**, make sure that one administrator can sign in without a mailed code (switch **Email
   MFA** off for the account under **Users**, or use single sign-on). Afterwards fill in the form, send the test mail, and switch it on
   again. If it is too late for that, use the statement under "Mail" above.
-- **Single sign-on needs `SSO_REDIRECT_URI`** (`https://<host>/api/v1/login/sso/callback`). It used to be derived from `MAIL_APP_URL`;
-  without it an installation with `SSO_ENABLED=true` does not start.
 - **Delete the old values.** Nothing uses them any more, the password above all. On Kubernetes, where they are there (a key that is not
   there makes the command fail and change nothing, so leave it out):
 

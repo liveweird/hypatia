@@ -70,6 +70,16 @@ export function leftOfProject(): { containers: boolean; volumes: boolean } {
   return { containers: some(["ps", "-a"]), volumes: some(["volume", "ls"]) };
 }
 
+/** Whether a container of that service of the project runs, also one that is still starting or restarting. */
+export function projectRunsService(service: string): boolean {
+  const filters = [`label=com.docker.compose.project=${PROJECT}`, `label=com.docker.compose.service=${service}`];
+  const ids = execFileSync("docker", ["ps", "-q", ...filters.flatMap((filter) => ["--filter", filter])], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return ids.trim() !== "";
+}
+
 /** The id of the container of a service of the project, running or not; empty for none. */
 export function containerOf(service: string): string {
   return compose(["ps", "-a", "-q", service]).trim();

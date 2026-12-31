@@ -63,8 +63,8 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # Own the stack outside Playwright so failed setup still gets logs and cleanup. The SSO
-      # overlay (e2e/compose.sso.yaml) adds the stub identity provider and turns SSO on; the Toadie
-      # overlay (e2e/compose.toadie.yaml) adds the stand-in Toadie, which the suite's global setup connects the app to. Every
+      # overlay (e2e/compose.sso.yaml) adds the stub identity provider; the Toadie overlay (e2e/compose.toadie.yaml) adds the
+      # stand-in Toadie. Neither gives the app a setting: the suite's global setup connects the app to both through its API. Every
       # compose call below carries both so the stubs are started, logged and removed. The suite's own setup adds the Redis service of
       # e2e/compose.redis.yaml and the PostgreSQL with TLS of e2e/compose.pg-tls.yaml to this project, so the log and removal calls name
       # those files as well.
