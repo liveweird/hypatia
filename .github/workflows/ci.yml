@@ -14,8 +14,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  server-tests:
+    # The server's suite in two halves side by side, each on a machine of its own: one job for all of it took 14 to 20 minutes, most of
+    # them tests. Which half a class is in follows from its name (`testPart` in server/build.gradle.kts), so none is left out. The
+    # backend job judges the coverage of both as one.
+    name: Server tests (${{ matrix.part }} of 2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21.0.13+100000002.0.LTS'
+          cache: gradle
+          cache-read-only: true
+      # The test PostgreSQL image (PostgresTestSupport.IMAGE) is pulled before the build, so its download is not charged
+      # to the first test of each test JVM (Anubis reads per-test times from the JUnit XML).
+      - name: Pull the test PostgreSQL image
+        run: docker pull postgres:18-alpine
+      - name: Test
+        run: ./gradlew :server:test -PtestPart=${{ matrix.part }}/2 -PtestForks=4 --dependency-verification strict --no-daemon
+      - name: Upload the coverage for the backend job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-coverage-${{ matrix.part }}
+          path: server/build/kover/bin-reports/test.ic
+          retention-days: 1
+          if-no-files-found: error
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-test-reports-${{ matrix.part }}
+          path: |
+            server/build/reports/
+            server/build/test-results/
+          retention-days: 7
+      # Anubis (the quality assessor) reads coverage and test times from a fixed artifact name in every
+      # repo: the parts of it are merged into one `anubis-reports` by a job below.
+      - name: Upload test times for Anubis
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: anubis-reports-server-tests-${{ matrix.part }}
+          path: server/build/test-results/**/*.xml
+          retention-days: 1
+
   backend:
+    # Everything of the server but its tests, which ran in the two jobs above, and the floors of their coverage together.
     name: Backend
+    needs: [server-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -27,14 +82,17 @@ jobs:
           distribution: temurin
           java-version: '21.0.13+100000002.0.LTS'
           cache: gradle
-      # The test PostgreSQL image (PostgresTestSupport.IMAGE) is pulled before the build, so its download is not charged
-      # to the first test of each test JVM (Anubis reads per-test times from the JUnit XML).
-      - name: Pull the test PostgreSQL image
-        run: docker pull postgres:18-alpine
+      - name: Download the coverage of the server tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-coverage-*
+          path: server-coverage
+      - name: Require the coverage of every part
+        run: test "$(find server-coverage -name '*.ic' | wc -l)" -eq 2
       # Strict: a missing or mismatched artifact checksum fails the build instead of warning.
       # installDist is what the Docker image build runs, so its resolution is verified here too.
-      - name: Build, test, static analysis, and coverage
-        run: ./gradlew build :server:koverXmlReport :server:installDist -PtestForks=4 --dependency-verification strict --no-daemon
+      - name: Build, static analysis, and coverage
+        run: ./gradlew build :server:koverXmlReport :server:installDist -PcoverageFrom=server-coverage --dependency-verification strict --no-daemon
       # A tripwire, not the proof: a plain build never writes locks or checksums, so this fires only
       # if a step above (or a future --write-* flag) rewrote them. The proof is the strict build.
       - name: Tripwire - lockfiles and verification metadata are untouched by the build
@@ -46,25 +104,20 @@ jobs:
           name: backend-reports
           path: |
             server/build/reports/
-            server/build/test-results/
             core/build/reports/
           retention-days: 7
-      # Anubis (the quality assessor) reads coverage and test times from a fixed artifact name in every
-      # repo: this half and the frontend's are merged into one `anubis-reports` by the job below.
       - name: Upload backend reports for Anubis
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: anubis-reports-backend
-          path: |
-            server/build/reports/kover/report.xml
-            server/build/test-results/**/*.xml
+          path: server/build/reports/kover/report.xml
           retention-days: 1
 
   heap:
     # The heap budget of the server (.claude/docs/security.md "Heap layout"): the tests of the category `HeapBudget` start a child JVM with the flags of
     # the server and measure what an import holds beside a second import, a connection test of a hostile server and a reading of Toadie.
-    # They take minutes, so they are not in the backend's `test` (which leaves the category out) but here, in parallel with it.
+    # They take minutes, so they are not in `:server:test` (which leaves the category out) but here, in parallel with it.
     name: Heap budget
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -288,12 +341,13 @@ jobs:
     # dependency must never turn a required check green or leave a documentation PR pending.
     name: Quality gate
     if: ${{ always() }}
-    needs: [backend, frontend, gradle-vulnerability-scan, image, e2e, versions, heap]
+    needs: [server-tests, backend, frontend, gradle-vulnerability-scan, image, e2e, versions, heap]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every verification job to succeed
         env:
+          SERVER_TESTS: ${{ needs.server-tests.result }}
           BACKEND: ${{ needs.backend.result }}
           HEAP: ${{ needs.heap.result }}
           FRONTEND: ${{ needs.frontend.result }}
@@ -301,4 +355,4 @@ jobs:
           IMAGE: ${{ needs.image.result }}
           E2E: ${{ needs.e2e.result }}
           VERSIONS: ${{ needs.versions.result }}
-        run: test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success && test "$VERSIONS" = success && test "$HEAP" = success
+        run: test "$SERVER_TESTS" = success && test "$BACKEND" = success && test "$FRONTEND" = success && test "$GRADLE_SCAN" = success && test "$IMAGE" = success && test "$E2E" = success && test "$VERSIONS" = success && test "$HEAP" = success

@@ -83,5 +83,5 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   judged lookup (`judgedDns`) as it is.
 - [new] **Known weaknesses in npm packages stop a build**, as for Gradle. It can turn a build red for reasons outside this repository.
 - [new] **Who sees that an import is scheduled, and by whom.** Everybody who is signed in does today.
-- [next] **The server tests on GitHub take 15 to 20 minutes**, and took up to 24 with two test processes. Four instead of two helped little
-  (`ci.yml`), so the machine is probably the limit. What is left is a larger machine, or two jobs with half of the classes each.
+- [new] **The heap budget is now the longest job on GitHub**: 14 to 27 minutes in eight runs up to 2027-01-01, longer than the server tests in
+  five of them, so a run often waits for it alone. Find out why it varies so much, then split it or measure less.

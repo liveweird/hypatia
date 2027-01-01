@@ -201,12 +201,35 @@ val HEAP_CATEGORY = "ch.nokillswit.HeapBudget"
 // forks"). `-PtestForks=1` restores one JVM; a flake that only appears under forks is bisected with it first.
 val testForks = providers.gradleProperty("testForks").map { it.toInt() }.orElse(2)
 
+// For CI, which runs the suite as jobs side by side (`.claude/docs/testing.md` "Parts of the suite").
+val testPart = providers.gradleProperty("testPart").orNull?.let { asked ->
+    val (part, parts) = asked.split("/").map { it.toIntOrNull() ?: 0 }.also { require(it.size == 2) { "testPart is like 1/2, not $asked" } }
+    require(part in 1..parts) { "testPart is like 1/2, not $asked" }
+    part to parts
+}
+val coverageFrom = providers.gradleProperty("coverageFrom").orNull?.let { rootProject.file(it) }
+
 tasks.named<Test>("test") {
     maxParallelForks = testForks.get().coerceAtLeast(1)
     // The matrix of server versions is its own task: eight containers in turn are too many for every build.
     exclude("**/MySqlVersionsTest*")
     // The tests that start a child JVM with the flags of the server and measure its heap take minutes each: they are `:server:heapTest`.
     useJUnit { excludeCategories(HEAP_CATEGORY) }
+    // `-PtestPart=1/2`: the first half of the classes. Which part a class is in follows from its name alone, so every class is in
+    // exactly one, a new one included; a nested class goes with the one around it.
+    testPart?.let { (part, parts) ->
+        inputs.property("testPart", "$part/$parts")
+        exclude { !it.isDirectory && it.name.removeSuffix(".class").substringBefore('$').hashCode().mod(parts) != part - 1 }
+    }
+    // Where the parts ran somewhere else, nothing is tested here: their coverage is judged as one.
+    enabled = coverageFrom == null
+}
+
+// The coverage that the parts of the suite left (`-PcoverageFrom=<directory>`, every `.ic` file below it), for `koverVerify` and the report.
+coverageFrom?.let { directory ->
+    val reports = fileTree(directory) { include("**/*.ic") }.files
+    require(reports.isNotEmpty()) { "no coverage of a test run below $directory" }
+    kover.reports.total { additionalBinaryReports.addAll(reports) }
 }
 
 // `MySqlVersionsTest` against every MySQL and MariaDB version still supported upstream, one container at a time (a second fork would

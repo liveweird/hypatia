@@ -72,9 +72,20 @@ Use it instead of hand-rolling setup.
   table's absolute content, no fixed path under `build/` (use `Files.createTemp*`), no fixed port (`ServerSocket(0)`), and a bounded
   wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs.
 - **Reference:** `server/build.gradle.kts`, `PostgresTestSupport.kt`, `OpenApiConformance.kt`.
-- **On GitHub** the Backend job asks for four (`ci.yml`), as many as its machine has processors. It gained little: 15 and 20 minutes in the first two
-  runs, after 16 to 24 with two forks. Every fork shares those processors with its own PostgreSQL.
+- **On GitHub** the jobs of the server tests ask for four (`ci.yml`), as many as a machine has processors. Alone it gained little (15 to 20
+  minutes, after 16 to 24 with two forks): every fork shares those processors with its own PostgreSQL. So the suite is split, below.
 - **Enforcement:** the full `:server:test` in CI runs with four forks, so a cross-fork assumption fails there; the rest is manual review.
+- **Exception:** none.
+
+#### Parts of the suite
+
+- **Applies when:** changing the job `server-tests` or `backend` of `ci.yml`, or `testPart` and `coverageFrom` in `server/build.gradle.kts`.
+- **Requirement:** on GitHub the suite runs as two jobs side by side, `-PtestPart=1/2` and `-PtestPart=2/2`. The part of a class follows
+  from its name, so a new class is in exactly one without being listed. Each job leaves its coverage (`test.ic`), and the job
+  `Backend` after them runs everything else of `build` with `-PcoverageFrom=<directory>`: nothing is tested there, and the floors of Kover
+  are held by both parts together. Another number of parts is the matrix, the two numbers in the commands and the count of the reports.
+- **Locally** nothing changes: without the properties `:server:test` is the whole suite. To repeat what a job ran, give it the same `testPart`.
+- **Enforcement:** `web/src/test/infrastructure.test.js` ("runs the server tests in parts"); a part that is missing fails the job before the build.
 - **Exception:** none.
 
 #### Heap budget tests

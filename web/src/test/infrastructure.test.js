@@ -76,6 +76,8 @@ function dockerTagOf(version) {
   return respin > 0 ? `${update}.${respin}_${build}` : `${update}_${build}`;
 }
 
+const GATE_JOBS = ["server-tests", "backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions", "heap"];
+
 describe("deployment and verification safety defaults", () => {
   it("uses the full Temurin version from the local toolchain in CI", () => {
     const ci = parse(ciSource);
@@ -213,10 +215,10 @@ describe("deployment and verification safety defaults", () => {
       expect(ci.on).toHaveProperty(event, null); // no path/branch skips on a required gate
     }
     expect(ci.permissions).toEqual({ contents: "read" });
-    expect(ci.jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions", "heap"]);
+    expect(ci.jobs["quality-gate"].needs).toEqual(GATE_JOBS);
     expect(ci.jobs["quality-gate"].if).toBe("${{ always() }}");
     const gate = ci.jobs["quality-gate"].steps?.[0].run;
-    for (const job of ["BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E", "VERSIONS", "HEAP"]) expect(gate).toContain(`test "$${job}" = success`);
+    for (const job of ["SERVER_TESTS", "BACKEND", "FRONTEND", "GRADLE_SCAN", "IMAGE", "E2E", "VERSIONS", "HEAP"]) expect(gate).toContain(`test "$${job}" = success`);
     expect(ci.jobs.e2e.uses).toBe("./.github/workflows/e2e.yml");
   });
 
@@ -270,18 +272,52 @@ describe("deployment and verification safety defaults", () => {
       ci.jobs[name].steps.find((step) => step.with?.name === `anubis-reports-${name}`),
     );
     for (const half of halves) expect(half.if).toBe("${{ !cancelled() }}");
-    expect(halves[0].with.path).toContain("server/build/reports/kover/report.xml");
-    expect(halves[0].with.path).toContain("server/build/test-results/**/*.xml");
+    expect(halves[0].with.path).toBe("server/build/reports/kover/report.xml");
+    const times = ci.jobs["server-tests"].steps.find((step) => step.with?.name === "anubis-reports-server-tests-${{ matrix.part }}");
+    expect(times.if).toBe("${{ !cancelled() }}");
+    expect(times.with.path).toBe("server/build/test-results/**/*.xml");
     expect(halves[1].with.path).toBe("web/coverage/coverage-summary.json");
     expect(viteConfigSource).toMatch(/reporter:\s*\[[^\]]*'json-summary'/);
   });
 
-  it("pulls the test PostgreSQL image before the backend build, so no test is charged the download", () => {
+  it("runs the server tests in parts that leave no class out, and judges their coverage as one", () => {
+    const ci = parse(ciSource);
+    const tests = ci.jobs["server-tests"];
+    expect(tests.if).toBeUndefined(); // every event, like the other gate jobs
+    const parts = tests.strategy.matrix.part;
+    expect(parts).toEqual(parts.map((_, index) => index + 1)); // 1, 2, … without a gap
+    const count = parts.length;
+    const run = tests.steps.map((step) => step.run ?? "").join("\n");
+    expect(run).toContain(`./gradlew :server:test -PtestPart=\${{ matrix.part }}/${count} `);
+    expect(run).toContain("--dependency-verification strict");
+    expect(tests.strategy["fail-fast"]).toBe(false); // what fails in the other part is told too
+    const coverage = tests.steps.find((step) => step.with?.name === "server-coverage-${{ matrix.part }}");
+    expect(coverage.with["if-no-files-found"]).toBe("error");
+
+    const backend = ci.jobs.backend;
+    expect(backend.needs).toEqual(["server-tests"]);
+    const steps = backend.steps.map((step) => step.run ?? "");
+    const required = steps.findIndex((step) => step.includes("-name '*.ic' | wc -l)\" -eq " + count));
+    const build = steps.findIndex((step) => step.startsWith("./gradlew build"));
+    expect(required).toBeGreaterThanOrEqual(0);
+    expect(required).toBeLessThan(build);
+    expect(steps[build]).toContain("-PcoverageFrom=server-coverage ");
+    // The same JDK, and only the backend job saves the Gradle cache.
+    const javaOf = (job) => job.steps.find((step) => step.uses?.startsWith("actions/setup-java@")).with;
+    expect(javaOf(tests)["java-version"]).toBe(javaOf(backend)["java-version"]);
+    expect(javaOf(tests)["cache-read-only"]).toBe(true);
+    for (const step of [...tests.steps, ...backend.steps].filter((each) => each.uses)) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+    // Without the property the suite is whole, and the floors stand.
+    expect(serverBuildSource).toContain("enabled = coverageFrom == null");
+    expect(serverBuildSource).toContain("minBound(97)");
+  });
+
+  it("pulls the test PostgreSQL image before the server tests, so no test is charged the download", () => {
     const testImage = readFileSync(resolve(repoRoot, "server/src/test/kotlin/PostgresTestSupport.kt"), "utf8")
       .match(/const val PINNED_IMAGE = "([^"]+)"/)[1];
-    const steps = parse(ciSource).jobs.backend.steps;
+    const steps = parse(ciSource).jobs["server-tests"].steps;
     const pull = steps.findIndex((step) => step.run === `docker pull ${testImage}`);
-    const build = steps.findIndex((step) => step.run?.startsWith("./gradlew build"));
+    const build = steps.findIndex((step) => step.run?.startsWith("./gradlew :server:test"));
     expect(pull).toBeGreaterThanOrEqual(0);
     expect(pull).toBeLessThan(build);
   });
@@ -1033,7 +1069,7 @@ describe("Dependabot Gradle fix-up", () => {
   });
 
   it("stays out of the Quality gate and keeps Dependabot from rebasing over the fix-up", () => {
-    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(["backend", "frontend", "gradle-vulnerability-scan", "image", "e2e", "versions", "heap"]);
+    expect(parse(ciSource).jobs["quality-gate"].needs).toEqual(GATE_JOBS);
     const gradle = parse(dependabotSource).updates.find((update) => update["package-ecosystem"] === "gradle");
     expect(gradle["rebase-strategy"]).toBe("disabled");
   });
