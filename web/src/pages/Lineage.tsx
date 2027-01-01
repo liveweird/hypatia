@@ -747,7 +747,12 @@ export default function Lineage() {
           data={VIEWS.map(([value, label]) => ({ value, label: t(label) }))}
         />
       </Group>
-      <FilterPanel activeFilterCount={filterState.activeCount} storageKey={SETTINGS_KEY} link={filterState.link}>
+      <FilterPanel
+        activeFilterCount={filterState.activeCount}
+        storageKey={SETTINGS_KEY}
+        link={filterState.link}
+        saved={{ view: "LINEAGE", filters: filterState.saved }}
+      >
         <Select
           label={t("catalog.kind.DATABASE")}
           placeholder={t("common.state.any")}

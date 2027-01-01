@@ -74,6 +74,7 @@ export default function AssetListView({ kind }: { kind: "TABLE" | "COLUMN" }) {
       <AssetFilterPanel
         state={filterState}
         storageKey={settingsKey}
+        savedView={isColumns ? "COLUMNS" : "TABLES"}
         showTableType={!isColumns}
       >
         <Select

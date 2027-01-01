@@ -36,6 +36,7 @@ function setup(lines: SuggestedGraphLine[], extra: MockRoute[] = []) {
     ...extra,
     { method: "POST", match: "/api/v1/graph/suggested-links", respond: () => jsonResponse(200, { level: "TABLE", lines, truncated: false }) },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
+    { match: "/api/v1/saved-filters", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/assets/10", respond: { status: 200, body: assetDetail({ id: 10, kind: "TABLE", name: "invoices" }) } },
     { match: "/api/v1/query/vocabulary", respond: { status: 200, body: { labels: [], relationships: [], examples: [] } } },
     { match: "/api/v1/query/check", method: "POST", respond: { status: 200, body: { valid: true, diagnostics: [] } } },

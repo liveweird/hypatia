@@ -2,10 +2,13 @@ import { type ReactNode } from "react";
 import { Group, Paper } from "@mantine/core";
 import { IconFilter } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import type { FilterView } from "../api/savedFilters";
 import { isBoolean, useStoredState } from "../hooks/useStoredState";
 import type { ViewLink } from "../hooks/useViewFilters";
+import type { SavedState } from "../utils/savedFilterParams";
 import CopyLinkButton from "./CopyLinkButton";
 import LinkNote from "./LinkNote";
+import SavedFilters from "./SavedFilters";
 import ToolbarToggle from "./ToolbarToggle";
 
 /**
@@ -20,12 +23,15 @@ export default function FilterPanel({
   aside,
   trailing,
   link,
+  saved,
 }: {
   activeFilterCount: number;
   storageKey: string;
   children: ReactNode;
   /** The link to the view: "Copy link" sits beside the toggle, and what was left out of an opened link is said under it. */
   link?: ViewLink;
+  /** The page's saved filters, after "Copy link": which page they are of, and the view as they keep it. */
+  saved?: { view: FilterView; filters: SavedState };
   /** Rendered in the header row beside the toggle — reachable with the panel collapsed
    *  (e.g. a saved-view picker). */
   aside?: ReactNode;
@@ -47,6 +53,7 @@ export default function FilterPanel({
           controlsId={open ? panelId : undefined}
         />
         {link && <CopyLinkButton link={link} />}
+        {saved && <SavedFilters view={saved.view} filters={saved.filters} onSaved={link?.dismissNote} />}
         {aside}
         {trailing && <Group ml="auto">{trailing}</Group>}
       </Group>

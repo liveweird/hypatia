@@ -52,6 +52,7 @@ class AuditCatalogTest {
         "toadie_reference.",
         "lineage_exemption.",
         "saved_query.",
+        "saved_filter.",
         "suggestion.",
     )
 

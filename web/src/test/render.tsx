@@ -41,7 +41,10 @@ export function renderWithProviders(ui: ReactElement, options: Options = {}) {
  */
 export function renderWithRouter(
   routes: RouteObject[],
-  { entries, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }) }: { entries: string[]; queryClient?: QueryClient },
+  {
+    entries,
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  }: { entries: NonNullable<MemoryRouterProps["initialEntries"]>; queryClient?: QueryClient },
 ) {
   const router = createMemoryRouter(routes, { initialEntries: entries });
   const result = render(

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen } from "../test/render";
+import { act, renderWithProviders, screen, waitFor } from "../test/render";
 import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { idField, isKey, listField, numberChoiceField, sortField, textField, viewChoiceField } from "../utils/viewAddress";
 import { withoutOrphanSchema } from "../utils/filterFields";
@@ -31,6 +31,7 @@ function Harness() {
       <output data-testid="applied">{JSON.stringify(state.applied)}</output>
       <output data-testid="search">{location.search}</output>
       <output data-testid="pathname">{location.pathname}</output>
+      <output data-testid="state">{JSON.stringify(location.state)}</output>
       <output data-testid="note">{String(state.link.note)}</output>
       <output data-testid="href">{state.link.href}</output>
       <output data-testid="from">{String(state.fromAddress)}</output>
@@ -412,5 +413,27 @@ describe("useViewFilters", () => {
       expect(screen.getByRole("textbox", { name: "q" })).toHaveValue("");
       expect(stored("filter.q")).toBeNull();
     });
+  });
+
+  test("what the entry says is open stays through the hook's own replaces, and a link or another entry starts without it", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Harness />, { route: { pathname: "/t", search: "?databaseId=9&q=a", state: { savedFilter: 3 } } });
+    const entry = () => screen.getByTestId("state").textContent;
+    // A choice, the typed text after its debounce, and a value nobody asked to drop: each replaces the entry and keeps its state.
+    await user.click(screen.getByRole("button", { name: "database 7" }));
+    expect(search()).toContain("databaseId=7");
+    await user.type(screen.getByRole("textbox", { name: "q" }), "b");
+    await waitFor(() => expect(search()).toContain("q=ab"));
+    expect(entry()).toBe('{"savedFilter":3}');
+    await user.click(screen.getByRole("button", { name: "drop the database" }));
+    expect(search()).not.toContain("databaseId");
+    expect(entry()).toBe('{"savedFilter":3}');
+
+    await user.click(screen.getByRole("button", { name: "open a link" }));
+    expect(entry()).toBe("null");
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(entry()).toBe('{"savedFilter":3}');
+    await user.click(screen.getByRole("button", { name: "forward" }));
+    expect(entry()).toBe("null");
   });
 });

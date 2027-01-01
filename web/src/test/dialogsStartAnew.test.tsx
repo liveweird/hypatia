@@ -12,6 +12,7 @@ import LineageExemptionModal from "../components/LineageExemptionModal";
 import MailSettingsModal from "../components/MailSettingsModal";
 import OwnerFormModal from "../components/OwnerFormModal";
 import ResultsDecisionModal from "../components/ResultsDecisionModal";
+import SavedFilterModal from "../components/SavedFilterModal";
 import SavedQueryModal from "../components/SavedQueryModal";
 import SchemaDocumentModal from "../components/SchemaDocumentModal";
 import SsoSettingsModal from "../components/SsoSettingsModal";
@@ -77,6 +78,14 @@ const DIALOGS: { dialog: string; field: RegExp; starts: (name: string) => string
     starts: (name) => name,
     draw: (opened, name) => (
       <SavedQueryModal opened={opened} title={name} initial={{ name, visibility: "PRIVATE" }} save={async () => nothing()} onClose={nothing} />
+    ),
+  },
+  {
+    dialog: "saved filters",
+    field: /^Name/,
+    starts: (name) => name,
+    draw: (opened, name) => (
+      <SavedFilterModal opened={opened} title={name} initial={{ name, visibility: "PRIVATE" }} save={async () => nothing()} onClose={nothing} />
     ),
   },
   {

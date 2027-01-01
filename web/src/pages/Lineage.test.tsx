@@ -9,6 +9,7 @@ import { classificationRef, database } from "../test/databaseFixtures";
 import { FakeWorker } from "../test/fakeWorker";
 import { assetDetail } from "../test/graphFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { filterParams, savedFilter, savedFilterRoutes } from "../test/savedFilterFixtures";
 import { lineage, lineageColumn, lineageLink, lineageLinkDetail, lineageTable, shopLineage, shopLineagePaths } from "../test/lineageFixtures";
 import { renderWithProviders } from "../test/render";
 import type { Lineage as LineageAnswer } from "../api/lineage";
@@ -36,6 +37,7 @@ function setup(extra: MockRoute[] = [], answer: LineageAnswer = shopLineage()) {
   const fetchMock = mockFetch([
     ...extra,
     { match: "/api/v1/lineage", respond: answering(answer) },
+    { match: "/api/v1/saved-filters", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/lineage/paths", respond: () => jsonResponse(200, shopLineagePaths()) },
     { match: "/api/v1/databases", respond: { status: 200, body: page([database({ id: 1, name: "shop" })]) } },
     // The schemas of a chosen database, which the hook that drops a gone database reads along with the databases.
@@ -2507,5 +2509,39 @@ describe("a server too busy to draw the lineage", () => {
     expect(lineageCalls(fetchMock)).toHaveLength(2);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await waitFor(() => expect(controls()).toHaveFocus());
+  });
+});
+
+describe("saved filters of lineage", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+    localStorage.setItem("hypatia.auth.userId", "1");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("keep the focus and the steps: opening one goes to them, and another step reads as modified", async () => {
+    const user = userEvent.setup();
+    const saved = savedFilter({ name: "Around orders", view: "LINEAGE", params: filterParams("focusId=1&upstream=2&downstream=3&colorBy=none") });
+    const fetchMock = setup(savedFilterRoutes([saved]));
+    renderPage();
+    const picker = screen.getByRole("combobox", { name: "Saved filters" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Around orders" }));
+    await waitFor(() => expect(asked(fetchMock).get("focusId")).toBe("1"));
+    expect(asked(fetchMock).get("upstream")).toBe("2");
+    expect(address().get("focusId")).toBe("1");
+    expect(urls(fetchMock).some((url) => url.startsWith("/api/v1/saved-filters?view=LINEAGE&"))).toBe(true);
+    await drawn();
+    expect(screen.queryByText("Modified")).not.toBeInTheDocument();
+    // The steps of a saved filter are its own, not what the person remembers.
+    expect(localStorage.getItem("hypatia.viewSettings.lineage.upstream")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "One step fewer towards the sources" }));
+    expect(await screen.findByText("Modified")).toBeInTheDocument();
+    expect(picker).toHaveValue("Around orders");
   });
 });

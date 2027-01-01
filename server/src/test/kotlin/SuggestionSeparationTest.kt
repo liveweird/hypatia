@@ -78,8 +78,11 @@ import kotlinx.serialization.json.jsonPrimitive
  * after; the list with the exception's filter finds the asset and carries nothing suggested; the others do not have the filter.
  */
 class SuggestionSeparationTest {
-    /** The table in SQL: after a keyword that takes one, or after a comma (`FROM assets a, suggestions s`). */
-    private val mentionsTable = Regex("""(\b(FROM|JOIN|INTO|UPDATE|USING|TABLE)\s+|,\s*)suggestions\b""", RegexOption.IGNORE_CASE)
+    /**
+     * The table in SQL: after a keyword that takes one in any case, or after a comma (`FROM assets a, suggestions s`) as the SQL here
+     * writes it, since a constant of an enumeration comes after a comma too (`LINEAGE, SUGGESTIONS`).
+     */
+    private val mentionsTable = Regex("""(?i:\b(FROM|JOIN|INTO|UPDATE|USING|TABLE)\s+suggestions\b)|,\s*suggestions\b""")
 
     /** The Exposed object, however it is imported or spelled: by name, aliased, through a wildcard or the package, or qualified. */
     private val reachesObject = Regex(
@@ -158,9 +161,12 @@ class SuggestionSeparationTest {
             "SELECT 1 FROM assets a, suggestions s WHERE a.id = s.asset_id",
             "SELECT 1 FROM assets a,\n suggestions s",
         ).forEach { assertTrue(leaks(it), it) }
-        listOf("FROM suggestions_archive", "saved suggestions are not in the catalog", "the suggestions it made").forEach {
-            assertFalse(leaks(it), it)
-        }
+        listOf(
+            "FROM suggestions_archive",
+            "saved suggestions are not in the catalog",
+            "the suggestions it made",
+            "enum class FilterView { LINEAGE, SUGGESTIONS }",
+        ).forEach { assertFalse(leaks(it), it) }
     }
 
     @Test

@@ -48,7 +48,8 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **A path alone in the picture**: "Show in the picture" opens the tables of the path one by one, and not every table within its steps.
 - [new] **The notes of a path on a table with more than 1,000 links**: one may be missing there, and the screen says so. It needs a read of its own.
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
-- [next] **Saved filters with a name**, like Toadie's lenses. Saved queries cover part of it.
+- [new] **The shared saved queries of a deleted account stay**, and nobody can change or delete them. Saved filters of such an account disappear for
+  everybody; bring saved queries in line with that.
 - [next] **Positions on the graph** that a person arranged and that stay.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some
   languages need two of them.

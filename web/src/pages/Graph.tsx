@@ -172,7 +172,7 @@ export default function Graph() {
           onChange={(event) => set({ suggestedLinks: event.currentTarget.checked })}
         />
       </Group>
-      <AssetFilterPanel state={filterState} storageKey={SETTINGS_KEY}>
+      <AssetFilterPanel state={filterState} storageKey={SETTINGS_KEY} savedView="GRAPH">
         {focusId !== undefined && (
           <Text size="xs" c="dimmed">
             {t("graph.filtersIgnored")}

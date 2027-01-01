@@ -17,8 +17,8 @@ internal val STORAGE_GROUPS: Map<String, List<String>> = linkedMapOf(
     "metadata" to listOf(
         "classifications", "asset_classifications", "owners", "asset_toadie_references", "lineage_exemptions", "suggestions",
         "asset_owner_keeps",
-        "saved_queries", "toadie_connection", "toadie_status", "toadie_entities", "toadie_entity_teams", "toadie_relations",
-        "toadie_staged_entities", "toadie_staged_relations",
+        "saved_queries", "saved_filters", "toadie_connection", "toadie_status", "toadie_entities", "toadie_entity_teams",
+        "toadie_relations", "toadie_staged_entities", "toadie_staged_relations",
     ),
     "history" to listOf("asset_events", "sync_runs"),
     "accounts" to listOf(

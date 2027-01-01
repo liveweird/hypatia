@@ -27,8 +27,14 @@ export default function GraphQueryBar({
   refused: QueryDiagnostic[];
 }) {
   const { t } = useTranslation();
-  // A query that arrived in the address is shown, not hidden behind a toggle.
+  // A query that arrived in the address is shown, not hidden behind a toggle: with the page, and when it changes on a page that is
+  // open (a link, saved filters).
   const [open, setOpen] = useState(applied !== "");
+  const [seen, setSeen] = useState(applied);
+  if (seen !== applied) {
+    setSeen(applied);
+    if (applied !== "") setOpen(true);
+  }
   const canRun = draft.length <= MAX_QUERY_LENGTH;
   return (
     <Stack gap="xs">

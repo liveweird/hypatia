@@ -7,6 +7,7 @@ import { page, ref } from "../test/assetFixtures";
 import { database } from "../test/databaseFixtures";
 import { assetDetail } from "../test/graphFixtures";
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
+import { filterParams, savedFilter, savedFilterRoutes } from "../test/savedFilterFixtures";
 import { suggestion } from "../test/suggestionFixtures";
 
 // The address of the suggestions list carries ids and never names: what a person sees above "Decide all" comes from the API.
@@ -338,5 +339,70 @@ describe("the suggested links behind a line of the graph, in the address", () =>
     await waitFor(() => expect(router.state.location.search).not.toContain("EVERYTHING"));
     expect(router.state.location.search).not.toContain("APPROVE");
     expect(listCalls(fetchMock).every((asked) => !asked.has("linkKind") && !asked.has("linkAction"))).toBe(true);
+  });
+});
+
+describe("saved filters of the suggestions", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+    localStorage.setItem("hypatia.auth.userId", "1");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const picker = () => screen.getByRole("combobox", { name: "Saved filters" });
+
+  test("one that somebody stored with pins and a line of the graph narrows nothing of it", async () => {
+    // Anybody may post a shared one with any well-formed parameter.
+    const hostile = savedFilter({
+      name: "Links",
+      visibility: "PUBLIC",
+      createdBy: 8,
+      createdByName: "Bob",
+      view: "SUGGESTIONS",
+      params: filterParams("kind=LINK&tableId=10&assetId=10&clientId=7&linkFromId=1&linkToId=2&linkKind=DERIVED_FROM&linkAction=ADD"),
+    });
+    const user = userEvent.setup();
+    const fetchMock = serve(savedFilterRoutes([hostile]), oneRow);
+    remember("status", "REJECTED");
+    remember("q", "mine");
+    const remembered = () => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("hypatia.viewSettings.")));
+    const { router } = renderWithRouter(ROUTES, { entries: ["/suggestions"] });
+    await waitFor(() => expect(picker()).toBeEnabled());
+    await waitFor(() => expect(listCalls(fetchMock).at(-1)?.get("status")).toBe("REJECTED"));
+    const before = remembered();
+    await user.click(picker());
+    await user.click(await screen.findByRole("option", { name: /^Links/ }));
+
+    await waitFor(() => expect(listCalls(fetchMock).at(-1)?.get("kind")).toBe("LINK"));
+    expect(router.state.location.search).toBe("?kind=LINK");
+    for (const name of ["tableId", "assetId", "clientId", "linkFromId", "linkToId", "linkKind", "linkAction"]) {
+      expect(listCalls(fetchMock).some((call) => call.has(name))).toBe(false);
+    }
+    expect(screen.queryByRole("button", { name: /Stop filtering by/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("Modified")).not.toBeInTheDocument();
+    expect(remembered()).toEqual(before);
+  });
+
+  test("a pin is neither saved nor counted as a change, and saving says that it is left out", async () => {
+    const user = userEvent.setup();
+    const fetchMock = serve(savedFilterRoutes(), oneRow);
+    renderWithRouter(ROUTES, { entries: ["/suggestions?kind=LINK&tableId=10"] });
+    await screen.findByRole("button", { name: "Stop filtering by billing.public.customers" });
+    await waitFor(() => expect(picker()).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Saved filters: actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Save as new" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("The narrowing to one table, asset, key or line of the graph is not saved.")).toBeInTheDocument();
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Links{Enter}");
+
+    await waitFor(() => expect(picker()).toHaveValue("Links"));
+    const posted = fetchMock.mock.calls.find(([url, init]) => url === "/api/v1/saved-filters" && init?.method === "POST");
+    expect(JSON.parse(String(posted?.[1]?.body)).params).toEqual(filterParams("kind=LINK&sort=path"));
+    // The pin stays on the screen, and is no difference from what is saved.
+    expect(screen.getByRole("button", { name: "Stop filtering by billing.public.customers" })).toBeInTheDocument();
+    expect(screen.queryByText("Modified")).not.toBeInTheDocument();
   });
 });

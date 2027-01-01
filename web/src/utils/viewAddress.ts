@@ -12,8 +12,8 @@ import { CLASSIFICATION_KEY_MAX, FILTER_LIST_MAX_ITEMS } from "./limits";
 import { REGISTRY_KEY_PATTERN } from "./registryKey";
 
 /** The parameter that says "this view has no filters", for a link that must open unfiltered where somebody remembers some. */
-const NO_FILTERS_PARAM = "filters";
-const NO_FILTERS_VALUE = "none";
+export const NO_FILTERS_PARAM = "filters";
+export const NO_FILTERS_VALUE = "none";
 
 /** What a parameter that is there but is not a value of its field decodes to. */
 export const INVALID = Symbol("invalid");
@@ -53,6 +53,11 @@ export type Field<T> = {
    * over all that is on screen, leaves it (how far a link's picture goes is the link's, not the person's).
    */
   readonly ownChangeOnly?: boolean;
+  /**
+   * A momentary narrowing that saved filters do not keep (`utils/savedFilterParams.ts`): it is not saved, not opened from a saved
+   * filter and does not make one count as modified.
+   */
+  readonly saved?: false;
   /** Whether a value that is not the default is in force, for the count on the Filters button (a classification is not while "not classified" is). */
   inForce?(value: T, all: Record<string, unknown>): boolean;
   /** Two values of the field that are the same one, where `sameValue` is too strict (a pin is its id; its name is not part of it). */

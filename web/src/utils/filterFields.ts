@@ -40,6 +40,7 @@ import {
   triStateField,
   viewChoiceField,
   viewFlagField,
+  type Field,
   type FieldSet,
   type Pin,
   type Values,
@@ -234,6 +235,9 @@ export const OWNER_QUESTION_FIELDS = {
 export const EXPLORER_FIELDS = { q: textField("q", null) };
 export const DUPLICATE_FIELDS = { q: textField("q", "filter.q"), databaseId: idField("databaseId", "filter.databaseId") };
 
+/** A momentary narrowing of a list: saved filters do not keep it. */
+const unsaved = <T>(field: Field<T>): Field<T> => ({ ...field, saved: false });
+
 export const SUGGESTION_FIELDS = {
   q: textField("q", "filter.q"),
   status: requiredChoiceField("status", "filter.status", SUGGESTION_STATUSES),
@@ -241,15 +245,16 @@ export const SUGGESTION_FIELDS = {
   condition: choiceField<SuggestionCondition>("condition", "filter.condition", SUGGESTION_CONDITIONS),
   databaseId: idField("databaseId", "filter.databaseId"),
   schemaId: idField("schemaId", "filter.schemaId"),
-  table: pinField("tableId", "filter.table"),
-  asset: pinField("assetId", "filter.asset"),
-  client: pinField("clientId", "filter.client"),
+  // The pins and the line of the graph are drill-downs of the moment, standing above "Decide all": saved filters leave them out.
+  table: unsaved(pinField("tableId", "filter.table")),
+  asset: unsaved(pinField("assetId", "filter.asset")),
+  client: unsaved(pinField("clientId", "filter.client")),
   // The suggested links behind one line of the graph (`utils/viewLinks.ts` `suggestedLinksLink`): the two ends are ids, the names are
   // the API's. Not remembered: they are about one line, and what the person remembers for the list is not.
-  linkFrom: pinField("linkFromId", null),
-  linkTo: pinField("linkToId", null),
-  linkKind: choiceField<LinkKind>("linkKind", null, LINK_KINDS),
-  linkAction: choiceField<SuggestedLinkAction>("linkAction", null, SUGGESTED_LINK_ACTIONS),
+  linkFrom: unsaved(pinField("linkFromId", null)),
+  linkTo: unsaved(pinField("linkToId", null)),
+  linkKind: unsaved(choiceField<LinkKind>("linkKind", null, LINK_KINDS)),
+  linkAction: unsaved(choiceField<SuggestedLinkAction>("linkAction", null, SUGGESTED_LINK_ACTIONS)),
   sort: sortField(["path", "createdAt", "decidedAt"] as const, "path"),
 };
 

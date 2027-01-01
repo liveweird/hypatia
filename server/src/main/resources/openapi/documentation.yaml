@@ -47,6 +47,8 @@ tags:
     description: The administrator-kept list of teams that answer for databases, schemas and tables.
   - name: query
     description: The catalog query language and saved queries.
+  - name: saved-filters
+    description: The filters of a page that a person keeps under a name.
   - name: suggestions
     description: What agents propose about the catalog, waiting for a person.
   - name: auth
@@ -2001,6 +2003,112 @@ paths:
       tags: [query]
       operationId: deleteSavedQuery
       summary: Delete a saved query
+      description: Creator only.
+      responses:
+        '204': { description: Deleted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-filters:
+    get:
+      tags: [saved-filters]
+      operationId: listSavedFilters
+      summary: List the saved filters of one page
+      description: |
+        The caller's own saved filters of one page and every PUBLIC one of it, by name by default (sortable `id`, `name`,
+        `updatedAt`). Those of a deleted account are left out. Integration keys cannot call this endpoint.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Sort'
+        - name: view
+          in: query
+          required: true
+          description: The page; `400` when it is absent, blank, repeated or unknown.
+          schema: { $ref: '#/components/schemas/FilterView' }
+      responses:
+        '200':
+          description: A page of saved filters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedFilterPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [saved-filters]
+      operationId: createSavedFilter
+      summary: Save the filters of a page under a name
+      description: |
+        The parameters are checked for their shape only, not against the page that will read them. The names and values of
+        `params` are at most 8000 characters together. `409` when the caller already has saved filters with this name on this
+        page (whatever its case), and, with the problem `type` `urn:hypatia:saved-filter-limit`, when the caller already keeps 50
+        on it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SavedFilterRequest' }
+      responses:
+        '201':
+          description: Saved
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the saved filters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedFilterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-filters/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags: [saved-filters]
+      operationId: getSavedFilter
+      summary: Get one saved filter
+      description: Somebody else's PRIVATE one is a `404`, and so is one of a deleted account.
+      responses:
+        '200':
+          description: The saved filters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedFilterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [saved-filters]
+      operationId: updateSavedFilter
+      summary: Replace a saved filter
+      description: |
+        Creator only. The whole record is replaced, and the last write wins. `view` cannot be changed (`400`). Somebody else's
+        PRIVATE one is a `404` and somebody else's PUBLIC one a `403`, whatever was sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SavedFilterRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [saved-filters]
+      operationId: deleteSavedFilter
+      summary: Delete a saved filter
       description: Creator only.
       responses:
         '204': { description: Deleted }
@@ -5741,6 +5849,61 @@ components:
       required: [items, page, pageSize, total]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/SavedQueryResponse' } }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer, format: int64 }
+    FilterView:
+      type: string
+      description: The pages that keep saved filters.
+      enum: [TABLES, COLUMNS, GRAPH, LINEAGE, SUGGESTIONS]
+    FilterVisibility:
+      type: string
+      enum: [PRIVATE, PUBLIC]
+    FilterParam:
+      type: object
+      description: One parameter of a page's address, decoded.
+      required: [name, value]
+      properties:
+        name: { type: string, pattern: '^[A-Za-z][A-Za-z0-9]{0,39}$' }
+        value:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Kept as sent. No control character but a line break and a tab.
+    SavedFilterRequest:
+      type: object
+      required: [name, visibility, view, params]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: One line. An invisible or direction-changing character is a `400`, because others read the name of a shared one.
+        visibility: { $ref: '#/components/schemas/FilterVisibility' }
+        view: { $ref: '#/components/schemas/FilterView' }
+        params:
+          type: array
+          maxItems: 100
+          description: In order; a name may come more than once.
+          items: { $ref: '#/components/schemas/FilterParam' }
+    SavedFilterResponse:
+      type: object
+      required: [id, name, visibility, view, params, createdBy, createdByName, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        visibility: { $ref: '#/components/schemas/FilterVisibility' }
+        view: { $ref: '#/components/schemas/FilterView' }
+        params: { type: array, items: { $ref: '#/components/schemas/FilterParam' } }
+        createdBy: { type: integer, format: int32 }
+        createdByName: { type: string }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+    SavedFilterPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SavedFilterResponse' } }
         page: { type: integer }
         pageSize: { type: integer }
         total: { type: integer, format: int64 }

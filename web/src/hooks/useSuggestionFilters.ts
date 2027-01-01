@@ -132,6 +132,7 @@ export function useSuggestionFilters() {
     activeCount: view.activeCount,
     typing: view.typing,
     link: view.link,
+    saved: view.saved,
     drop: view.drop,
     q: view.values.q,
     setQ: (q: string) => view.set({ q }),

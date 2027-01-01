@@ -59,6 +59,8 @@ import ch.nokillswit.query.QueryService
 import ch.nokillswit.query.QueryServiceKey
 import ch.nokillswit.query.SavedQueryService
 import ch.nokillswit.query.SavedQueryServiceKey
+import ch.nokillswit.savedfilters.SavedFilterService
+import ch.nokillswit.savedfilters.SavedFilterServiceKey
 import ch.nokillswit.suggestions.SuggestionService
 import ch.nokillswit.suggestions.SuggestionServiceKey
 import ch.nokillswit.switches.AppSwitchService
@@ -390,6 +392,7 @@ private fun Application.publishCatalog(database: R2dbcDatabase) {
     attributes.put(OverviewServiceKey, OverviewService(database))
     attributes.put(QueryServiceKey, queries)
     attributes.put(SavedQueryServiceKey, SavedQueryService(database))
+    attributes.put(SavedFilterServiceKey, SavedFilterService(database))
     attributes.put(GraphServiceKey, GraphService(database, queries))
     val lineage = LineageService(database)
     attributes.put(LineageServiceKey, lineage)

@@ -33,7 +33,7 @@
     "readOnly": "Zapisane przez: {{author}}. Tylko ta osoba może je zmienić.",
     "name": "Nazwa",
     "visibility": "Widoczne dla",
-    "PRIVATE": "Tylko dla mnie",
+    "PRIVATE": "Tylko mnie",
     "PUBLIC": "Wszystkich",
     "PRIVATEHint": "Tylko Ty widzisz to zapytanie i możesz go używać.",
     "PUBLICHint": "Każdy może używać tego zapytania. Tylko Ty możesz je zmienić.",

@@ -23,10 +23,12 @@ Layered RBAC in `server/src/main/kotlin/authz/` (`Guards.kt`, `Principal.kt`, `E
   - Guard-before-read: a forbidden caller gets a uniform `403` whether or not the id exists. Used where existence is
     sensitive: `GET /users/{id}`, every admin-only route, `GET`/`POST /integration-clients`.
   - Read-before-guard: missing is `404`, existing but forbidden is `403`. Acceptable where existence is no secret.
-  - Hybrid, for a row whose existence is itself private: saved queries. Someone else's PRIVATE query is a `404` on read and on
-    mutation; someone else's PUBLIC query, which everybody lists anyway, is an honest `403` on mutation. The verdict is decided
+  - Hybrid, for a row whose existence is itself private: saved queries and saved filters. Someone else's PRIVATE one is a `404` on read and on
+    mutation; someone else's PUBLIC one, which everybody lists anyway, is an honest `403` on mutation. The verdict is decided
     before the body is read (`requireChangeable`) and again inside the mutation's transaction, before the payload is sanitized or
     validated (`requireCreator`), so `403`/`404` win over `400`; the `PUT` route therefore does not sanitize or validate itself.
+    Saved filters judge the same way (a changed `view` is a `400`, after the verdict), and add one rule: those of a deleted account
+    are not found by anybody, on every route, while the rows are kept. Saved queries of a deleted account stay listed.
   - `403` means the caller may not act (self-delete); `409` means the state forbids it (the last administrator, the last one
     with a password ([security.md](security.md) "Accounts are admin-managed"), a link the database owns). Do not mix them.
 
@@ -56,6 +58,7 @@ answers a uniform `401` without a bearer.
 | `POST /api/v1/links`, `GET`/`PUT`/`DELETE …/links/{id}` | any user. A link imported from a database (`DATABASE` provenance) is `409` on change or delete: change it in the database and import again |
 | `POST /api/v1/query`, `…/query/check`, `GET …/query/vocabulary` | any user (read-only; see [query-language.md](query-language.md)) |
 | `/api/v1/saved-queries` | any user, per-user content as above: the list holds the caller's own queries plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only; the name is unique per owner, case-insensitively (`409`) |
+| `/api/v1/saved-filters` | any user, per-user content as above: the list (of one page, `view`) holds the caller's own plus everyone's PUBLIC ones; `PUT`/`DELETE` are creator-only, an ADMIN included; the name is unique per owner and page, case-insensitively (`409`), and one person keeps at most 50 on a page (`409`). Those of a deleted account are left out of the list and `404` by id, by a condition of the read: deleting the account writes nothing here. An integration key never reaches them (`authenticate` takes login tokens only) |
 | `GET /api/v1/graph`, `GET /api/v1/lineage`, `GET /api/v1/lineage/paths`, `GET /api/v1/lineage/checks`, `GET /api/v1/overview` | any user |
 | `GET /api/v1/owner-questions`, `POST …/assets/{id}/owner-question/keep` and `…/follow` (which owner counts) | any user, as metadata edits: Follow takes an owner away, which everybody may do, and Keep changes none. There is no role guard, so `401` comes before `400`; an integration key never reaches these routes |
 | `POST /api/v1/lineage/exemptions`, `GET`/`DELETE …/lineage/exemptions/{id}` (a result does not need a classification of its source) | any user, as metadata edits: removing the classification from the source, which silences more, is open to everybody too. Taking another person's decision back is the same act as anybody may make. There is no role guard, so `401` comes before `400`; an integration key never reaches these routes |

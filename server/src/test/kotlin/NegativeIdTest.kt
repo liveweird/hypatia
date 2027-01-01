@@ -1,6 +1,9 @@
 package ch.nokillswit
 
 import ch.nokillswit.plugins.ProblemDetail
+import ch.nokillswit.savedfilters.FilterView
+import ch.nokillswit.savedfilters.FilterVisibility
+import ch.nokillswit.savedfilters.SavedFilterRequest
 import ch.nokillswit.users.PasswordUpdateRequest
 import ch.nokillswit.users.UserFeaturesUpdateRequest
 import ch.nokillswit.users.UserLanguageUpdateRequest
@@ -37,6 +40,10 @@ class NegativeIdTest {
         assertNegative400(client.delete("/api/v1/users/-1/sso"))
         assertNegative400(client.get("/api/v1/integration-clients/-1"))
         assertNegative400(client.post("/api/v1/integration-clients/-1/revoke"))
+        assertNegative400(client.get("/api/v1/saved-filters/-1"))
+        val filter = SavedFilterRequest("n", FilterVisibility.PRIVATE, FilterView.TABLES, emptyList())
+        assertNegative400(client.putJson("/api/v1/saved-filters/-1", filter))
+        assertNegative400(client.delete("/api/v1/saved-filters/-1"))
     }
 
     private suspend fun assertNegative400(response: HttpResponse) {

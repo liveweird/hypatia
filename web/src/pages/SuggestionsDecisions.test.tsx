@@ -60,6 +60,7 @@ function stack({
   const fetchMock = mockFetch([
     ...extra,
     { method: "POST", match: "/api/v1/suggestions/approve", respond: decide },
+    { match: "/api/v1/saved-filters", respond: () => jsonResponse(200, page([])) },
     { method: "POST", match: "/api/v1/suggestions/reject", respond: decide },
     {
       method: "POST",

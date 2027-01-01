@@ -1405,6 +1405,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/saved-filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the saved filters of one page
+         * @description The caller's own saved filters of one page and every PUBLIC one of it, by name by default (sortable `id`, `name`,
+         *     `updatedAt`). Those of a deleted account are left out. Integration keys cannot call this endpoint.
+         */
+        get: operations["listSavedFilters"];
+        put?: never;
+        /**
+         * Save the filters of a page under a name
+         * @description The parameters are checked for their shape only, not against the page that will read them. The names and values of
+         *     `params` are at most 8000 characters together. `409` when the caller already has saved filters with this name on this
+         *     page (whatever its case), and, with the problem `type` `urn:hypatia:saved-filter-limit`, when the caller already keeps 50
+         *     on it.
+         */
+        post: operations["createSavedFilter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/saved-filters/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one saved filter
+         * @description Somebody else's PRIVATE one is a `404`, and so is one of a deleted account.
+         */
+        get: operations["getSavedFilter"];
+        /**
+         * Replace a saved filter
+         * @description Creator only. The whole record is replaced, and the last write wins. `view` cannot be changed (`400`). Somebody else's
+         *     PRIVATE one is a `404` and somebody else's PUBLIC one a `403`, whatever was sent.
+         */
+        put: operations["updateSavedFilter"];
+        post?: never;
+        /**
+         * Delete a saved filter
+         * @description Creator only.
+         */
+        delete: operations["deleteSavedFilter"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/suggestions": {
         parameters: {
             query?: never;
@@ -4523,6 +4582,49 @@ export interface components {
         };
         SavedQueryPage: {
             items: components["schemas"]["SavedQueryResponse"][];
+            page: number;
+            pageSize: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /**
+         * @description The pages that keep saved filters.
+         * @enum {string}
+         */
+        FilterView: "TABLES" | "COLUMNS" | "GRAPH" | "LINEAGE" | "SUGGESTIONS";
+        /** @enum {string} */
+        FilterVisibility: "PRIVATE" | "PUBLIC";
+        /** @description One parameter of a page's address, decoded. */
+        FilterParam: {
+            name: string;
+            /** @description Kept as sent. No control character but a line break and a tab. */
+            value: string;
+        };
+        SavedFilterRequest: {
+            /** @description One line. An invisible or direction-changing character is a `400`, because others read the name of a shared one. */
+            name: string;
+            visibility: components["schemas"]["FilterVisibility"];
+            view: components["schemas"]["FilterView"];
+            /** @description In order; a name may come more than once. */
+            params: components["schemas"]["FilterParam"][];
+        };
+        SavedFilterResponse: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            visibility: components["schemas"]["FilterVisibility"];
+            view: components["schemas"]["FilterView"];
+            params: components["schemas"]["FilterParam"][];
+            /** Format: int32 */
+            createdBy: number;
+            createdByName: string;
+            /** Format: int64 */
+            createdAt: number;
+            /** Format: int64 */
+            updatedAt: number;
+        };
+        SavedFilterPage: {
+            items: components["schemas"]["SavedFilterResponse"][];
             page: number;
             pageSize: number;
             /** Format: int64 */
@@ -7918,6 +8020,154 @@ export interface operations {
         };
     };
     deleteSavedQuery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    listSavedFilters: {
+        parameters: {
+            query: {
+                /** @description 1-based page index. Defaults to 1. */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page. Defaults to 20, maximum 100. */
+                pageSize?: components["parameters"]["PageSize"];
+                /**
+                 * @description Sort spec. Format: `field` (ascending) or `-field` (descending). Multiple fields are
+                 *     comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
+                 *     sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
+                 *     always appended as a deterministic tiebreaker.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /** @description The page; `400` when it is absent, blank, repeated or unknown. */
+                view: components["schemas"]["FilterView"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of saved filters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedFilterPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    createSavedFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedFilterRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            201: {
+                headers: {
+                    /** @description URL of the saved filters */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedFilterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getSavedFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved filters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedFilterResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    updateSavedFilter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ResourceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedFilterRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    deleteSavedFilter: {
         parameters: {
             query?: never;
             header?: never;

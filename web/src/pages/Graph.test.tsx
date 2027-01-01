@@ -9,6 +9,7 @@ import { assetDetail, graph, graphEdge, graphNode } from "../test/graphFixtures"
 import { jsonResponse, mockFetch, type MockRoute } from "../test/http";
 import { renderWithProviders } from "../test/render";
 import { fitBoundsCalls } from "../test/reactFlowStub";
+import { filterParams, savedFilter, savedFilterRoutes } from "../test/savedFilterFixtures";
 
 // React Flow needs DOM measurement happy-dom cannot give: the shared stub draws the real node faces as a list.
 vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));
@@ -666,5 +667,52 @@ describe("Graph page", () => {
       expect(flow).toHaveAttribute("data-virtualized", "true");
       expect(flow).toHaveAttribute("data-drawn-nodes", "301");
     }, 20_000);
+  });
+});
+
+describe("saved filters of the graph", () => {
+  beforeEach(() => {
+    localStorage.setItem("hypatia.auth.token", "fake-token");
+    localStorage.setItem("hypatia.auth.userId", "1");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  test("keep the focus and the query, never ask about waiting suggestions, and another level reads as modified", async () => {
+    // Neither a remembered value nor one that was stored under the name of the lists' filter.
+    localStorage.setItem("hypatia.viewSettings.graph.filter.waitingSuggestions", '"yes"');
+    const saved = savedFilter({
+      name: "Invoices",
+      view: "GRAPH",
+      params: filterParams("focusId=10&query=MATCH%20(t%3ATable)%20RETURN%20t&level=TABLE&depth=2&hasWaitingSuggestions=true"),
+    });
+    localStorage.setItem("hypatia.viewSettings.graph.depth", "3");
+    localStorage.setItem("hypatia.viewSettings.graph.filter.q", '"mine"');
+    const remembered = () => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith("hypatia.viewSettings.")));
+    const user = userEvent.setup();
+    const fetchMock = setup(savedFilterRoutes([saved]));
+    renderGraph();
+    const picker = screen.getByRole("combobox", { name: "Saved filters" });
+    await waitFor(() => expect(picker).toBeEnabled());
+    // No query yet, so its section is closed.
+    expect(screen.queryByRole("textbox", { name: "Catalog query" })).not.toBeInTheDocument();
+    const before = remembered();
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Invoices" }));
+    await waitFor(() => expect(lastGraph(fetchMock).get("focusId")).toBe("10"));
+    expect(lastGraph(fetchMock).get("depth")).toBe("2");
+    expect(lastGraph(fetchMock).get("query")).toBe("MATCH (t:Table) RETURN t");
+    expect(graphCalls(fetchMock).some((url) => url.includes("WaitingSuggestions"))).toBe(false);
+    expect(location()).not.toContain("WaitingSuggestions");
+    expect(screen.queryByText("Modified")).not.toBeInTheDocument();
+    // The query it holds is shown, not hidden behind the toggle, and nothing remembered was written by opening it.
+    expect(screen.getByRole("textbox", { name: "Catalog query" })).toHaveValue("MATCH (t:Table) RETURN t");
+    expect(remembered()).toEqual(before);
+
+    await user.click(screen.getByRole("radio", { name: "Columns" }));
+    expect(await screen.findByText("Modified")).toBeInTheDocument();
+    expect(picker).toHaveValue("Invoices");
   });
 });

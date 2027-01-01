@@ -23,6 +23,12 @@ import ch.nokillswit.query.QueryRequest
 import ch.nokillswit.query.QueryVisibility
 import ch.nokillswit.query.SavedQueryPage
 import ch.nokillswit.query.SavedQueryRequest
+import ch.nokillswit.savedfilters.FilterParam
+import ch.nokillswit.savedfilters.FilterView
+import ch.nokillswit.savedfilters.FilterVisibility
+import ch.nokillswit.savedfilters.SavedFilterPage
+import ch.nokillswit.savedfilters.SavedFilterRequest
+import ch.nokillswit.savedfilters.SavedFilterResponse
 import ch.nokillswit.suggestions.SuggestionApproveOneRequest
 import ch.nokillswit.suggestions.SuggestionPage
 import ch.nokillswit.sync.SyncRunResponse
@@ -462,6 +468,77 @@ class DamagedRowTest {
         } finally {
             logs.detach()
             creator.first.delete("/api/v1/saved-queries/$id")
+        }
+    }
+
+    /** A PUBLIC saved filter of Tables by [creator], damaged by [set], with the log watched; it is deleted afterwards. */
+    private suspend fun ApplicationTestBuilder.damagedFilter(
+        set: String,
+        then: suspend (creator: HttpClient, other: HttpClient, id: UInt, logs: LogCapture) -> Unit,
+    ) {
+        enabled()
+        val creator = catalogUser()
+        val other = catalogUser()
+        val request = SavedFilterRequest(
+            freshName("dmg-filter"),
+            FilterVisibility.PUBLIC,
+            FilterView.TABLES,
+            listOf(FilterParam("q", "email")),
+        )
+        val created = creator.postJson("/api/v1/saved-filters", request)
+        assertEquals(HttpStatusCode.Created, created.status, created.bodyAsText())
+        val id = created.body<SavedFilterResponse>().id
+        val logs = LogCapture(DamagedRows::class.java.name)
+        try {
+            DamagedRows.forget()
+            damage("saved_filters", set, id)
+            then(creator, other, id, logs)
+            assertNoLeak(logs)
+        } finally {
+            logs.detach()
+            // The row whose page nobody knows is not found, so it is put out of the way with SQL.
+            damage("saved_filters", "marked_as_deleted = TRUE", id)
+        }
+    }
+
+    private suspend fun HttpClient.savedFilters(): List<SavedFilterResponse> =
+        ok("/api/v1/saved-filters?view=TABLES&pageSize=100&sort=-id").body<SavedFilterPage>().items
+
+    @Test
+    fun `a saved filter whose visibility nobody knows is private to its creator`() = testApplication {
+        damagedFilter("visibility = '${leaked}_VIS'") { creator, other, id, logs ->
+            assertEquals(FilterVisibility.PRIVATE, creator.savedFilters().single { it.id == id }.visibility)
+            assertTrue(other.savedFilters().none { it.id == id })
+            assertEquals(HttpStatusCode.NotFound, other.get("/api/v1/saved-filters/$id").status)
+            val line = "Saved filter $id is read without its visibility: it was damaged outside the app"
+            assertEquals(1, logs.events.count { it.formattedMessage == line })
+        }
+    }
+
+    @Test
+    fun `a saved filter whose page nobody knows is not there for anybody, its creator included`() = testApplication {
+        damagedFilter("view = '${leaked}_VIEW'") { creator, other, id, logs ->
+            assertTrue(creator.savedFilters().none { it.id == id })
+            val line = "Saved filter $id is left out: its view was damaged outside the app"
+            assertEquals(1, logs.events.count { it.formattedMessage == line }, "the list, which never reads the row, names it")
+            DamagedRows.forget()
+            val replacement = SavedFilterRequest("again", FilterVisibility.PUBLIC, FilterView.TABLES, emptyList())
+            for (client in listOf(creator, other)) {
+                assertEquals(HttpStatusCode.NotFound, client.get("/api/v1/saved-filters/$id").status)
+                assertEquals(HttpStatusCode.NotFound, client.putJson("/api/v1/saved-filters/$id", replacement).status)
+                assertEquals(HttpStatusCode.NotFound, client.delete("/api/v1/saved-filters/$id").status)
+            }
+            assertEquals(2, logs.events.count { it.formattedMessage == line })
+        }
+    }
+
+    @Test
+    fun `saved filters whose parameters do not decode are read as having none`() = testApplication {
+        damagedFilter("params = '[{${leaked}'") { creator, other, id, logs ->
+            assertEquals(emptyList(), creator.savedFilters().single { it.id == id }.params)
+            assertEquals(emptyList(), other.ok("/api/v1/saved-filters/$id").body<SavedFilterResponse>().params)
+            val line = "Saved filter $id is read without its params: it was damaged outside the app"
+            assertEquals(1, logs.events.count { it.formattedMessage == line })
         }
     }
 }

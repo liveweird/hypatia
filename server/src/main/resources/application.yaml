@@ -73,6 +73,7 @@ ktor:
       - ch.nokillswit.catalog.LineageCheckRoutesKt.configureLineageCheckRoutes
       - ch.nokillswit.query.QueryRoutesKt.configureQueryRoutes
       - ch.nokillswit.query.SavedQueryRoutesKt.configureSavedQueryRoutes
+      - ch.nokillswit.savedfilters.SavedFilterRoutesKt.configureSavedFilterRoutes
       - ch.nokillswit.suggestions.SuggestionRoutesKt.configureSuggestionRoutes
       # The clock of the mail about waiting suggestions (suggestions/SuggestionMail.kt): needs the database and the mail gate, published above.
       - ch.nokillswit.suggestions.SuggestionMailKt.configureSuggestionMail

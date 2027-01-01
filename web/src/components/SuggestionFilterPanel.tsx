@@ -51,6 +51,7 @@ export default function SuggestionFilterPanel({ state }: { state: SuggestionFilt
       activeFilterCount={state.activeCount}
       storageKey="suggestions"
       link={state.link}
+      saved={{ view: "SUGGESTIONS", filters: state.saved }}
       aside={
         (state.table || state.asset || state.client || state.linkFrom || state.linkTo || state.linkKind || state.linkAction) && (
           <Group gap={6}>

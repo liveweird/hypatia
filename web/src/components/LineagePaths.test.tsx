@@ -36,6 +36,7 @@ function setup(answer: LineagePaths = shopLineagePaths(), extra: MockRoute[] = [
   const fetchMock = mockFetch([
     ...extra,
     { match: "/api/v1/lineage/paths", respond: answering(answer) },
+    { match: "/api/v1/saved-filters", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
     { match: "/api/v1/databases", respond: () => jsonResponse(200, page([database({ id: 1, name: "shop" })])) },
     { match: /\/api\/v1\/assets\/\d+\/links$/, respond: () => jsonResponse(200, { items: [], truncated: false }) },

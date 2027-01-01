@@ -32,6 +32,8 @@ toadie/            reading the sister app Toadie: the connection an administrato
                    `ToadieRefresh` (one attempt and the status), `ToadieStore` (the claim, staging), `ToadiePublish` (staging into
                    the copy), `ToadieReferenceIds` (which entity each reference means), `ToadieOwnerTies` (the ties of owners through a publish, and the names they take) and `ToadieSearch` (the entities a person picks from);
                    `ToadieSchedule` (the wiring, the clock, "read now", a save taking effect, the audit of the outcomes) and `ToadieRoutes` (`/api/v1/toadie`)
+savedfilters/      the filters of a page kept under a name: the model and service (SavedFilters) and the routes (SavedFilterRoutes).
+                   Nothing here knows the parameters of a page; the page that opens them judges them
 users/             accounts: ADMIN user management, own password and language, feature flags, SSO links
 catalog/           the catalog domain, and the template for a new feature (below): databases, assets, links,
                    classifications, owners, references to Toadie (`ToadieReference*`, of which `ToadieReferenceCopy` reads them through the copy, and `ToadieBrowserUrl`: the address of its links), graph, lineage (`Lineage*`: the picture's read, the rule of the results to check and the list of them across the catalog in `LineageChecks`, the decisions that a result does not need a classification in `LineageExemptions` with their routes in `LineageCheckRoutes`, those of them that say nothing now in `LineageSilentDecisions`, and the list of paths with its search), overview, duplicate candidates, metadata writes, ImportTimes (when a schedule's imports fall)

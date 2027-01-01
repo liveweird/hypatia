@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { DATA_ORIGINS, TABLE_TYPES } from "../api/assets";
 import { CLASSIFICATIONS_KEY, listClassifications } from "../api/classifications";
+import type { FilterView } from "../api/savedFilters";
 import { TOADIE_LINK_FILTERS } from "../api/toadie";
 import { useDropGoneChoice } from "../hooks/useDatabaseSchemaOptions";
 import { useOwners } from "../hooks/useOwners";
@@ -26,11 +27,12 @@ const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, margin: -1,
 /**
  * The catalog filter drawer shared by the tables, columns and graph views, over the shared asset filters of `useViewFilters`.
  * `children` are a view's own extra filters (they are fields of its own set, so the count and "Clear all" include them); `aside`
- * and `trailing` ride the drawer's header row.
+ * and `trailing` ride the drawer's header row. `savedView` is the page whose saved filters the row offers.
  */
 export default function AssetFilterPanel({
   state,
   storageKey,
+  savedView,
   showTableType = true,
   aside,
   trailing,
@@ -38,6 +40,7 @@ export default function AssetFilterPanel({
 }: {
   state: AssetFilterState;
   storageKey: string;
+  savedView?: FilterView;
   showTableType?: boolean;
   aside?: ReactNode;
   trailing?: ReactNode;
@@ -81,7 +84,14 @@ export default function AssetFilterPanel({
   }, [fromAddress, classificationList, ownerList, values.classification, values.owner]);
 
   return (
-    <FilterPanel activeFilterCount={active} storageKey={storageKey} link={state.link} aside={aside} trailing={trailing}>
+    <FilterPanel
+      activeFilterCount={active}
+      storageKey={storageKey}
+      link={state.link}
+      saved={savedView && { view: savedView, filters: state.saved }}
+      aside={aside}
+      trailing={trailing}
+    >
       <ClearableTextInput
         label={t("catalog.filter.text")}
         value={values.q}

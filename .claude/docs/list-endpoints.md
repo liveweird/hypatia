@@ -37,6 +37,7 @@ same messages.
 | `GET /api/v1/databases/{id}/sync-runs` | `id` (default, descending) | none |
 | `GET /api/v1/assets/{id}/events` | `id`, `timestamp` (default, newest first with a descending `id` tiebreaker) | none |
 | `GET /api/v1/saved-queries` | `id`, `name` (default), `updatedAt` | none; the caller's own plus everyone's PUBLIC queries |
+| `GET /api/v1/saved-filters` | `id`, `name` (default), `updatedAt` | `view`, required (the page; blank, repeated or unknown is `400`); the caller's own plus everyone's PUBLIC ones, none of a deleted account |
 | `GET /api/v1/users` (ADMIN) | `id`, `name`, `email` | `name`, `email`, `role`, `feature` with `featureEnabled` |
 | `GET /api/v1/integration-clients` (ADMIN) | `id` | none |
 | `GET /api/v1/toadie-references` | none (a `sort` is `400`; `SAME` before `USED_BY`, then by the path of the asset, then `id`) | `blueprint` and `identifier`, both required (blank, repeated or over 100 and 200 characters is `400`), both compared without case through `lower` on both sides (`idx_asset_toadie_references_entity`; where Toadie is read, the names the entity has now, [catalog-model.md](catalog-model.md) "References to Toadie"); nothing linked is an empty page, never `404`; the page also carries `entity` |

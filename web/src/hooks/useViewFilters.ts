@@ -17,6 +17,7 @@ import {
   type Params,
   type Values,
 } from "../utils/viewAddress";
+import { savedStateOf, type SavedState } from "../utils/savedFilterParams";
 import { readStoredJson, writeStoredJson } from "./useStoredState";
 
 /** The link to the view as it is, and what was left out of the link that opened it. */
@@ -49,6 +50,8 @@ export type ViewFilters<F extends FieldSet> = {
   /** The values come from an address somebody wrote, and nothing was changed by the person since. */
   fromAddress: boolean;
   link: ViewLink;
+  /** The view as saved filters keep it, and how one compares with what is on screen. */
+  saved: SavedState;
 };
 
 function readRemembered<F extends FieldSet>(fields: F, settingsKey: string): Values<F> {
@@ -98,8 +101,9 @@ export function useViewFilters<F extends FieldSet>(
   const navigate = useNavigate();
   const search = location.search;
   const searchParams = useMemo(() => new URLSearchParams(search), [search]);
-  // The page's own address with another search: replaces the entry, so a keystroke or a click is no step of the history.
-  const replaceSearch = (next: string) => navigate({ pathname: location.pathname, search: next }, { replace: true });
+  // The page's own address with another search: replaces the entry, so a keystroke or a click is no step of the history. What the
+  // entry carries (which saved filters are open) stays with it; a link or another entry brings its own, or none.
+  const replaceSearch = (next: string) => navigate({ pathname: location.pathname, search: next }, { replace: true, state: location.state });
 
   const read = useMemo(() => readAddress(fields, search), [fields, search]);
   const [remembered, setRemembered] = useState(() => readRemembered(fields, settingsKey));
@@ -283,5 +287,6 @@ export function useViewFilters<F extends FieldSet>(
     typing,
     fromAddress: session.fromAddress,
     link: { href, note: session.note, dismissNote: () => setSession((current) => ({ ...current, note: false })) },
+    saved: savedStateOf(fields, applied, normalize),
   };
 }

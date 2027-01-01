@@ -212,6 +212,7 @@ private val UNIQUE_CONSTRAINT_DETAILS = mapOf(
     "uq_asset_toadie_references_ids" to DUPLICATE_TOADIE_REFERENCE,
     "uq_lineage_exemptions_flow" to DUPLICATE_LINEAGE_EXEMPTION,
     "uq_saved_queries_owner_name_active" to "You already have a saved query with this name",
+    "uq_saved_filters_owner_view_name_active" to "You already have saved filters with this name on this page",
     "uq_sync_runs_running" to SYNC_RUNNING,
     "uq_suggestions_pending_fact" to "A suggestion of this key for the same fact is already waiting",
 )

@@ -50,6 +50,10 @@ class UniqueConstraintDetailsTest {
         assertEquals("This result is already said not to need this classification", detailFor("uq_lineage_exemptions_flow"))
 
     @Test
+    fun `a second saved filter of one name on one page names the clash`() =
+        assertEquals("You already have saved filters with this name on this page", detailFor("uq_saved_filters_owner_view_name_active"))
+
+    @Test
     fun `an existing mapping keeps its wording and an unmapped index falls back to the generic detail`() {
         assertEquals("A user with this email already exists", detailFor("uq_users_email_active"))
         assertEquals("Resource already exists", detailFor("uq_something_future"))

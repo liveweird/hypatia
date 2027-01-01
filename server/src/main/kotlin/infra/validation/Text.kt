@@ -59,7 +59,7 @@ fun isInvisibleCodePoint(codePoint: Int): Boolean = when (codePoint) {
  * For text an AGENT wrote (what it suggests, and a reviewer's reason for rejecting it, which an agent reads): refuses an invisible
  * or direction-changing character as a clean 400 that names the [field] and the code point, never the text. Judges the text as it
  * came, before it is trimmed, so one at its edge is seen too. Text a person types or edits keeps the rule of [sanitizeMultiLine]
- * alone: people paste from other programs.
+ * alone: people paste from other programs. The names of integration clients and saved filters are refused too: others go by them.
  */
 fun requireNoInvisibleCharacters(value: String?, field: String) {
     val found = value?.codePoints()?.filter(::isInvisibleCodePoint)?.findFirst() ?: return

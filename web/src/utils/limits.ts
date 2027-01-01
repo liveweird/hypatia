@@ -40,6 +40,8 @@ export const SSO_EMAIL_DOMAINS_MAX = 100;
 export const SSO_EMAIL_DOMAIN_MAX = 253;
 /** The name of a saved query: `SavedQueryRequest.name`. */
 export const SAVED_QUERY_NAME_MAX = 100;
+/** The name of saved filters: `SavedFilterRequest.name`. */
+export const SAVED_FILTER_NAME_MAX = 100;
 
 /** The most values of a list filter (`classification`, `owner`): `components.parameters.ClassificationFilter`, `OwnerFilter`. */
 export const FILTER_LIST_MAX_ITEMS = 50;
