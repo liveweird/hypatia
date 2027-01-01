@@ -62,6 +62,9 @@ whichever key, none of them opens (no key helps: the old form is not read), the 
 databases, and each password is entered again. Restoring such a dump into the older version it was made with works as it did.
 A dump made with 0.4.0 or later cannot be read by an older version: the passwords entered since are sealed in a form it does not
 know, and runs may be stored as `PASSWORD_UNREADABLE`.
+The password of the mail server is sealed in a new form since version 0.37.0. Where a dump made with 0.36.0 or older is restored into
+0.37.0 or later, no mail goes out, sign-in codes included, until an administrator saves the mail settings again ("Upgrading to 0.37.0" in
+the README). The same holds the other way round.
 
 ### A local compose stack
 

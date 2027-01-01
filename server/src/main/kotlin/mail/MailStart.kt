@@ -15,8 +15,10 @@ suspend fun Application.settleMailSettings() {
             "Bootstrap: re-encrypted the mail password under the current key; DATA_ENCRYPTION_KEY_PREVIOUS can be removed now",
         )
         SettledMailPassword.UNREADABLE -> log.warn(
-            "Bootstrap: the stored mail password cannot be read: it was stored for another server or with another key. Enter it " +
-                "again in the mail settings (where the server needs no sign-in, save them again)",
+            "Bootstrap: the stored mail password cannot be read, so nothing can be sent through the mail server: it was " +
+                "stored by version 0.36.0 or older, with another key, or for another server, sender or public address than " +
+                "the settings have now. Check them and enter it again in the mail settings (where the server needs no " +
+                "sign-in, save them again)",
         )
         SettledMailPassword.ABSENT, SettledMailPassword.KEPT -> Unit
     }

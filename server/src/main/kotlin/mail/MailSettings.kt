@@ -18,7 +18,7 @@ internal const val MAX_SMTP_USERNAME_LENGTH = 320
 internal const val MAX_SMTP_PASSWORD_LENGTH = 1_000
 internal const val MAX_MAIL_FROM_LENGTH = 254
 
-private const val SEAL_VERSION = "mail-v1"
+private const val SEAL_VERSION = "mail-v2"
 
 /** Where mail goes, as it is stored and chosen: nowhere, to a mail server, or to the application log (development only). */
 enum class MailTransport { OFF, SMTP, LOG }
@@ -107,9 +107,17 @@ internal fun mailPublicUrl(value: String?, developmentMode: Boolean): String? {
 
 /**
  * What the stored password is sealed with, the associated data of its ciphertext: it opens only for the host, port, encryption and
- * username it was entered with, so a row where one of them was changed in the database sends nothing, neither the password nor a
- * mail, to the other server. The sender and the public address are not sealed. It must not change between versions: every stored
- * password would no longer open.
+ * username it was entered with, and for the sender and the public address that were saved with it. So a row where one of them was
+ * changed in the database sends nothing: neither the password to another server, nor a mail whose links lead elsewhere. Each part
+ * stands behind its length, so that no value can pass for two. It must not change between versions: every stored password would no
+ * longer open. (`mail-v1`, up to 0.36.0, left out the last two and opens nowhere: what the row says of them could not be trusted.)
  */
-internal fun mailPasswordSeal(host: String, port: Int, encryption: MailEncryption, username: String?): String =
-    "$SEAL_VERSION\n${host.lowercase()}\n$port\n${encryption.name}\n${username.orEmpty()}"
+internal fun mailPasswordSeal(
+    host: String,
+    port: Int,
+    encryption: MailEncryption,
+    username: String?,
+    from: String?,
+    publicUrl: String?,
+): String = listOf(host.lowercase(), port.toString(), encryption.name, username, from, publicUrl)
+    .joinToString(separator = "", prefix = SEAL_VERSION) { if (it == null) "\n-" else "\n${it.length}:$it" }

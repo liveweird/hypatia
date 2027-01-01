@@ -647,7 +647,8 @@ export interface paths {
          * The mail settings
          * @description Administrators only. How and where Hypatia sends mail. The password is never in an answer: `hasPassword` says that one
          *     of a sign-in is stored, and `passwordUnreadable` that what is stored can no longer be read (the server's encryption key
-         *     was lost or changed, or the stored host, port, encryption or username was changed outside the application), in which
+         *     was lost or changed, version 0.36.0 or older stored it, or the stored host, port, encryption, username, sender or public
+         *     address was changed outside the application), in which
          *     case nothing is sent until the settings are saved again, with the password where there is a sign-in. `unusable` says
          *     that a mail server is chosen and nothing can be sent by it, for that or for any other stored value that may not be used.
          *     `codeByMail` counts who cannot sign in with a password while no mail arrives.
@@ -666,7 +667,8 @@ export interface paths {
          *     The password is sealed to `host` (without case), `port`, `encryption` and `username`. A change of any of the four needs
          *     `password` in the same request (`400` naming `password`); while they are the same, a blank or absent `password` keeps the
          *     stored one. A blank `username` means no sign-in, and then no `password` is taken. A `username` needs `host`, `port` and
-         *     `encryption`, also with `OFF`. Outside development a sign-in needs `STARTTLS` or `TLS` where `transport` is `SMTP`. A
+         *     `encryption`, also with `OFF`. The sender and the public address are sealed with it, and changing them in a save needs no
+         *     `password`. Outside development a sign-in needs `STARTTLS` or `TLS` where `transport` is `SMTP`. A
          *     `400` names the member and never quotes its value.
          */
         put: operations["updateMailSettings"];
@@ -3799,7 +3801,7 @@ export interface components {
             username: string | null;
             /** @description A password of a sign-in is stored. */
             hasPassword: boolean;
-            /** @description What is stored cannot be read for the stored host, port, encryption and username; nothing is sent by the mail server until the settings are saved again. */
+            /** @description What is stored cannot be read for the stored host, port, encryption, username, sender and public address; nothing is sent by the mail server until the settings are saved again. */
             passwordUnreadable: boolean;
             /** @description A mail server is chosen and nothing can be sent by it, whatever the reason. False where mail is off or goes to the log. */
             unusable: boolean;

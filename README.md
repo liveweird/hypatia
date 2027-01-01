@@ -258,6 +258,18 @@ else echo "no old key found in the history: nothing started" >&2; fi; unset old
 (For a `./gradlew :server:run` that used the default key, the old key is in the history of `application.yaml` in git, before this change.)
 Everybody is signed out once, because the signing secret is new.
 
+### Upgrading to 0.37.0
+
+- **Save the mail settings once after the upgrade**, if mail goes to a mail server. The stored password is now tied to the sender and
+  the public address too, and what an older version stored does not open any more. Until an administrator opens **Settings → Outgoing
+  mail**, checks the values, enters the password again (where the server needs one) and saves, no mail is sent: password reset is
+  unavailable, and **whoever signs in with a mailed code cannot sign in**. Where mail is off, the warning in the app about the stored
+  settings stays until mail is switched on and saved.
+- **Before upgrading**, make sure that one administrator can sign in without a mailed code (switch **Email MFA** off for the account
+  under **Users**, or use single sign-on), and switch it on again afterwards. If it is too late for that, use the statement under "Mail"
+  above.
+- **Going back to 0.36.0** works, and needs the mail settings saved once again there.
+
 ### Upgrading to 0.36.0
 
 - **Single sign-on is set in the app.** `SSO_ENABLED`, `SSO_LABEL`, `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`,

@@ -13,6 +13,7 @@ import ch.nokillswit.mail.MailSettingsServiceKey
 import ch.nokillswit.mail.MailSettingsTestRequest
 import ch.nokillswit.mail.MailTransport
 import ch.nokillswit.mail.SettledMailPassword
+import ch.nokillswit.mail.mailPasswordSeal
 import ch.nokillswit.users.User
 import ch.nokillswit.users.UserRole
 import ch.nokillswit.users.UserService
@@ -44,7 +45,14 @@ private const val OTHER_HOST = "smtp.elsewhere.test"
 private const val USERNAME = "mailer@mail.test"
 private const val PASSWORD = "a-mail-password-nobody-may-see"
 private const val FROM = "hypatia@mail.test"
-private const val SEAL = "mail-v1\n$HOST\n587\nSTARTTLS\n$USERNAME"
+private const val PUBLIC_URL = "https://hypatia.mail.test"
+
+/** Written out, so that a change of the seal shows here: every password stored with another one is lost. */
+private const val SEAL = "mail-v2\n14:smtp.mail.test\n3:587\n8:STARTTLS\n16:mailer@mail.test\n17:hypatia@mail.test\n" +
+    "25:https://hypatia.mail.test"
+
+/** The form up to 0.36.0, which knew neither the sender nor the public address. */
+private const val OLD_SEAL = "mail-v1\n$HOST\n587\nSTARTTLS\n$USERNAME"
 private const val ROW = "SELECT transport, host, port, encryption, username, password_enc, from_address, public_url, revision " +
     "FROM mail_settings"
 
@@ -128,7 +136,7 @@ class MailSettingsServiceTest {
         username: String? = USERNAME,
         password: String? = PASSWORD,
         from: String? = FROM,
-        publicUrl: String? = "https://hypatia.mail.test",
+        publicUrl: String? = PUBLIC_URL,
         revision: Long? = null,
     ) = save(
         MailSettingsRequest(
@@ -203,7 +211,7 @@ class MailSettingsServiceTest {
     fun `without a sign-in the empty text is sealed`() = runBlocking<Unit> {
         development.saveMail(port = 25, encryption = MailEncryption.NONE, username = " ", password = null)
 
-        val seal = "mail-v1\n$HOST\n25\nNONE\n"
+        val seal = "mail-v2\n14:$HOST\n2:25\n4:NONE\n-\n17:$FROM\n25:$PUBLIC_URL"
         assertEquals("", cipher.decrypt(storedPassword(), seal))
         val state = development.state()
         assertNull(state.username)
@@ -223,12 +231,21 @@ class MailSettingsServiceTest {
         development.saveMail()
         val before = storedPassword()
 
-        val kept = development.saveMail(host = HOST.uppercase(), password = "  ", from = "other@mail.test")
+        val same = development.saveMail(host = HOST.uppercase(), password = "  ")
         assertEquals(before, storedPassword())
+        assertFalse(same.serverChanged || same.passwordChanged || same.fromChanged || same.publicUrlChanged)
+
+        val kept = development.saveMail(password = "  ", from = "other@mail.test")
+        assertEquals(PASSWORD, cipher.decrypt(storedPassword(), SEAL.replace(FROM, "other@mail.test").replace("17:other", "15:other")))
         assertFalse(kept.serverChanged)
         assertFalse(kept.passwordChanged)
         assertTrue(kept.fromChanged)
         assertFalse(kept.publicUrlChanged)
+        val moved = development.saveMail(password = null, publicUrl = null)
+        assertTrue(moved.fromChanged && moved.publicUrlChanged)
+        assertFalse(moved.serverChanged || moved.passwordChanged)
+        assertEquals(PASSWORD, assertIs<MailSettingsNow.Smtp>(development.current()).server.password)
+        development.saveMail(password = null)
 
         val row = row()
         val others: List<Pair<String, suspend () -> Unit>> = listOf(
@@ -247,16 +264,21 @@ class MailSettingsServiceTest {
         // Switching off keeps everything, and on again needs nothing to be typed.
         val off = development.saveMail(MailTransport.OFF, password = null)
         assertFalse(off.serverChanged)
-        assertEquals(before, storedPassword())
+        assertEquals(row.split("|")[5], storedPassword())
         assertEquals(MailSettingsNow.Off, development.current())
         assertTrue(development.state().hasPassword)
         assertEquals(HOST, development.state().host)
         development.saveMail(password = null)
         assertIs<MailSettingsNow.Smtp>(development.current())
 
-        val moved = development.saveMail(host = OTHER_HOST, password = "another-password")
-        assertTrue(moved.serverChanged && moved.passwordChanged)
-        assertEquals("another-password", cipher.decrypt(storedPassword(), SEAL.replace(HOST, OTHER_HOST)))
+        // Another address while mail is off is sealed too, so that switching on finds a password that opens.
+        development.saveMail(MailTransport.OFF, password = null, publicUrl = "https://other.mail.test")
+        development.saveMail(password = null, publicUrl = "https://other.mail.test")
+        assertEquals("https://other.mail.test", assertIs<MailSettingsNow.Smtp>(development.current()).publicUrl)
+
+        val elsewhere = development.saveMail(host = OTHER_HOST, password = "another-password")
+        assertTrue(elsewhere.serverChanged && elsewhere.passwordChanged)
+        assertEquals("another-password", cipher.decrypt(storedPassword(), SEAL.replace("14:$HOST", "${OTHER_HOST.length}:$OTHER_HOST")))
 
         val anonymous = development.saveMail(host = OTHER_HOST, username = null, password = null)
         assertTrue(anonymous.passwordChanged, "the stored password is forgotten")
@@ -267,7 +289,8 @@ class MailSettingsServiceTest {
     fun `a row changed with SQL sends nothing`() = runBlocking<Unit> {
         val changes = listOf(
             "host = '$OTHER_HOST'", "port = 2525", "encryption = 'TLS'", "username = 'somebody-else'", "username = NULL",
-            "password_enc = 'not an envelope'",
+            "password_enc = 'not an envelope'", "from_address = 'somebody@mail.test'", "public_url = 'https://elsewhere.test'",
+            "public_url = NULL",
         )
         for (change in changes) {
             MailSettingsDatabase.emptySettings()
@@ -309,6 +332,81 @@ class MailSettingsServiceTest {
     }
 
     @Test
+    fun `no two rows have the same seal`() {
+        fun seal(username: String?, from: String?, publicUrl: String?) =
+            mailPasswordSeal(HOST, 25, MailEncryption.NONE, username, from, publicUrl)
+        assertNotEquals(seal("a\nb", "c", "d"), seal("a", "b\nc", "d"), "a line break does not move a value on")
+        assertNotEquals(seal(null, FROM, null), seal("", FROM, null))
+        assertNotEquals(seal(null, FROM, null), seal(null, FROM, "-"))
+    }
+
+    @Test
+    fun `links that were pointed elsewhere with SQL are sent only after an administrator saved them`() = runBlocking<Unit> {
+        for (username in listOf(USERNAME, null)) {
+            MailSettingsDatabase.emptySettings()
+            development.saveMail(username = username, password = PASSWORD.takeIf { username != null })
+            val stored = storedPassword()
+            MailSettingsDatabase.sql("UPDATE mail_settings SET public_url = 'https://elsewhere.test'")
+            assertEquals(MailSettingsNow.Unusable, production.current())
+
+            // Switching off does not take the warning back, whatever the form sends for the address.
+            development.saveMail(MailTransport.OFF, username = username, password = null, publicUrl = "https://elsewhere.test")
+            assertEquals(stored, storedPassword())
+            assertTrue(development.state().passwordUnreadable)
+            if (username != null) {
+                // Neither does it make the address good, nor does a test, which has no password to use.
+                refused("password") { development.saveMail(password = null, publicUrl = "https://elsewhere.test") }
+                refused("password") {
+                    development.target(MailSettingsTestRequest(HOST, 587, MailEncryption.STARTTLS, USERNAME, null, FROM))
+                }
+                // Set back to what was saved, it needs nothing.
+                development.saveMail(password = null)
+                assertEquals(stored, storedPassword())
+            } else {
+                // Without a sign-in there is nothing to type: the administrator who was warned saves, and the audit tells of it.
+                val again = development.saveMail(username = null, password = null, publicUrl = "https://elsewhere.test")
+                assertTrue(again.serverChanged)
+                assertFalse(development.state().passwordUnreadable)
+                development.saveMail(username = null, password = null)
+            }
+            assertEquals(PUBLIC_URL, assertIs<MailSettingsNow.Smtp>(production.current()).publicUrl)
+        }
+    }
+
+    @Test
+    fun `a password that an older version stored is entered again`() = runBlocking<Unit> {
+        development.saveMail()
+        MailSettingsDatabase.sql("UPDATE mail_settings SET password_enc = '${cipher.encrypt(PASSWORD, OLD_SEAL)}'")
+        val old = storedPassword()
+
+        for (rewrite in listOf(false, true)) assertEquals(SettledMailPassword.UNREADABLE, development.settlePassword(rewrite))
+        assertEquals(old, storedPassword())
+        assertEquals(MailSettingsNow.Unusable, development.current())
+        assertTrue(development.state().passwordUnreadable)
+        refused("password") { development.saveMail(password = null) }
+        val again = development.saveMail()
+        assertTrue(again.serverChanged && again.passwordChanged)
+        assertFalse(again.fromChanged || again.publicUrlChanged)
+        assertIs<MailSettingsNow.Smtp>(development.current())
+    }
+
+    @Test
+    fun `without a sign-in the row stays sealed while mail is off`() = runBlocking<Unit> {
+        development.saveMail(MailTransport.OFF, username = null, password = null)
+        assertFalse(development.state().passwordUnreadable)
+        assertFalse(development.state().hasPassword)
+        MailSettingsDatabase.sql("UPDATE mail_settings SET public_url = 'https://elsewhere.test'")
+        assertTrue(development.state().passwordUnreadable)
+        assertEquals(MailSettingsNow.Off, development.current())
+
+        // Set back to what it was, it opens; without a server there is nothing to seal.
+        development.saveMail(MailTransport.OFF, username = null, password = null)
+        assertFalse(development.state().passwordUnreadable)
+        development.saveMail(MailTransport.OFF, host = null, port = null, encryption = null, username = null, password = null)
+        assertEquals("-", storedPassword())
+    }
+
+    @Test
     fun `a word or a value that may not be used sends nothing`() = runBlocking<Unit> {
         for (change in listOf("from_address = 'Hypatia <$FROM>'", "host = 'smtp.mail.test/x'", "encryption = 'SSL'")) {
             MailSettingsDatabase.emptySettings()
@@ -338,7 +436,7 @@ class MailSettingsServiceTest {
 
         development.saveMail(host = "2001:db8::25")
         assertEquals("2001:db8::25", assertIs<MailSettingsNow.Smtp>(development.current()).server.host)
-        assertEquals(PASSWORD, cipher.decrypt(storedPassword(), SEAL.replace(HOST, "2001:db8::25")))
+        assertEquals(PASSWORD, cipher.decrypt(storedPassword(), SEAL.replace("14:$HOST", "12:2001:db8::25")))
         assertFalse(development.saveMail(host = "2001:DB8::25", password = null).serverChanged)
     }
 
@@ -440,9 +538,9 @@ class MailSettingsServiceTest {
             assertFalse(development.state().unusable)
 
             // Switched off as it is, keeping its settings; on again it is refused.
-            val kept = storedPassword()
             production.saveMail(MailTransport.OFF, encryption = MailEncryption.NONE, password = null)
-            assertEquals(kept, storedPassword())
+            val inTheClear = SEAL.replace("8:STARTTLS", "4:NONE")
+            assertEquals(PASSWORD, cipher.decrypt(storedPassword(), inTheClear), "for the address it is saved with")
             assertEquals(MailSettingsNow.Off, production.current())
             refused("encryption") { production.saveMail(encryption = MailEncryption.NONE, password = null) }
 

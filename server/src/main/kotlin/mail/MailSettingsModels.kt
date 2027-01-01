@@ -20,7 +20,10 @@ data class MailSettingsState(
     val username: String?,
     /** A password of a sign-in is stored. */
     val hasPassword: Boolean,
-    /** What is stored does not open: the encryption key or the stored server changed. Nothing is sent by the mail server. */
+    /**
+     * What is stored does not open: the encryption key changed, the stored server, sender or public address was changed outside the
+     * application, or version 0.36.0 or older stored it. Nothing is sent by the mail server.
+     */
     val passwordUnreadable: Boolean,
     /**
      * A mail server is chosen and nothing can be sent by it, whatever the reason: the password does not open, or a stored value may

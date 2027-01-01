@@ -74,9 +74,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **Remove deleted databases for good** after a time. Their rows stay, and a catalog that lost many large ones gets slower.
 - [new] **A mail server with a certificate of a private authority**, trusted for mail alone, as a database connection can. Today the authority has
   to be put into the trust store of the JVM, for everything.
-- [next] **Mail settings changed in the database, not in the app.** The password is sealed to its server, but the sender and the public address
-  are not: whoever can write to the database can change where the links in mail lead, without an audit event. Seal them too, or keep the
-  limit that `.claude/docs/security.md` "Outbound email" states.
 - [new] **Sign everybody out**, for an administrator. Switching single sign-on off or changing its provider ends no session.
 - [new] **Forget the tested settings of single sign-on.** After leaving a provider they stay stored, its client secret encrypted, and can be
   switched on again without a test. Clear them only while single sign-on is off, with an audit event.

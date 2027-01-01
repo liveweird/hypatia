@@ -55,7 +55,7 @@ class MailSettingsSaved(
     /** The revision the save wrote. */
     val revision: Long,
     val transport: MailTransport,
-    /** Host, port, encryption or username; also a save that sends again where the stored password did not open for them. */
+    /** Host, port, encryption or username; also a save that sends again where the stored password did not open for the row. */
     val serverChanged: Boolean,
     val passwordChanged: Boolean,
     val fromChanged: Boolean,
@@ -88,7 +88,11 @@ private class Stored(
     val seal: String?
         get() {
             val known = mode
-            return if (host == null || port == null || known == null) null else mailPasswordSeal(host, port, known, username)
+            return if (host == null || port == null || known == null) {
+                null
+            } else {
+                mailPasswordSeal(host, port, known, username, from, publicUrl)
+            }
         }
 }
 
@@ -125,7 +129,7 @@ private fun <T : Any> required(value: T?, member: String): T = value ?: throw Ba
 private fun SqlText.bindOrNull(value: String?): SqlText = if (value == null) sql("NULL") else bind(value)
 
 /**
- * The one row of `mail_settings`. The password is encrypted by [cipher] here, sealed to the server and the sign-in, and decrypted only
+ * The one row of `mail_settings`. The password is encrypted by [cipher] here, sealed to the rest of the row, and decrypted only
  * into a [MailServer] (or to be encrypted anew under another key). Nothing read here is kept: each use reads the row, and its
  * transaction is over before anything is sent.
  */
@@ -206,7 +210,7 @@ class MailSettingsService(
         val from = stored.from?.takeIf(::isMailAddress)
         if (host == null || port == null || encryption == null || from == null) return null
         if (stored.username != null && signsInTheClear(encryption)) return null
-        // Also without a sign-in: the sealed empty text is what ties the row to the server it was saved for.
+        // Also without a sign-in: the sealed empty text is what ties the row to the server and the addresses it was saved with.
         val password = openOrNull(stored.passwordEnc, stored.seal) ?: return null
         val server = MailServer(host, port, encryption, stored.username, if (stored.username == null) "" else password)
         return MailSettingsNow.Smtp(server, from, publicUrl)
@@ -291,7 +295,7 @@ class MailSettingsService(
         if (stored.revision != wanted.revision) throw MailSettingsChanged()
         val sameServer = stored.signInAt == wanted.signInAt
         val passwordEnc = passwordToStore(stored, wanted, sameServer)
-        // The row was changed outside the application (or the key was): sending again to what it says now is a change of server.
+        // The row was changed outside the application (or the key was): sending again by what it says now is told as another server.
         val redirected = wanted.transport == MailTransport.SMTP && stored.passwordEnc != null && !opens(stored.passwordEnc, stored.seal)
         val revision = stored.revision + 1
         SqlText("UPDATE mail_settings SET transport = ").bind(wanted.transport.name)
@@ -307,7 +311,8 @@ class MailSettingsService(
             .sql(", updated_by = ").sql(actingUserId?.toString() ?: "NULL")
             .sql(" WHERE id = 1")
             .execute()
-        val forgotten = wanted.username == null && stored.username != null && stored.passwordEnc != null
+        val hadPassword = stored.username != null && stored.passwordEnc != null
+        val forgotten = wanted.username == null && hadPassword && passwordEnc != stored.passwordEnc
         return MailSettingsSaved(
             revision = revision,
             transport = wanted.transport,
@@ -320,19 +325,30 @@ class MailSettingsService(
 
     /**
      * The ciphertext the row is to hold. Another server or username needs the password with it, and sending needs one that opens;
-     * switching off keeps what is there, readable or not. Without a sign-in a mail server gets the empty text, sealed.
+     * switching off keeps what is there, readable or not. Another sender or public address needs nothing typed: a password that opens
+     * for the stored ones is sealed anew. Without a sign-in a mail server gets the empty text, sealed, also while mail is off: only a
+     * save that sends replaces what does not open, so that switching off never takes back the warning about a changed row.
      */
     private fun passwordToStore(stored: Stored, wanted: Wanted, sameServer: Boolean): String? {
         val sends = wanted.transport == MailTransport.SMTP
-        if (wanted.username == null && !sends) return null
+        val noServer = wanted.host == null || wanted.port == null || wanted.encryption == null
+        if (wanted.username == null && !sends && noServer) return null
         val seal = mailPasswordSeal(
             required(wanted.host, "host"), required(wanted.port, "port"), required(wanted.encryption, "encryption"), wanted.username,
+            wanted.from, wanted.publicUrl,
         )
-        if (wanted.username == null) return cipher.encrypt("", seal)
+        val kept = stored.passwordEnc
+        if (wanted.username == null) {
+            val changedOutside = kept != null && !opens(kept, stored.seal) && !opens(kept, seal)
+            return if (changedOutside && !sends) kept else cipher.encrypt("", seal)
+        }
         if (wanted.password != null) return cipher.encrypt(wanted.password, seal)
         if (!sameServer) throw BadRequestException(PASSWORD_FOR_SERVER)
-        val kept = stored.passwordEnc
-        if (sends && !opens(kept, seal)) throw BadRequestException(NO_READABLE_PASSWORD)
+        // As it is, also where the row was changed outside the application and is set back here to what the password is sealed to.
+        if (opens(kept, seal)) return kept
+        val password = openOrNull(kept, stored.seal)
+        if (password != null) return cipher.encrypt(password, seal)
+        if (sends) throw BadRequestException(NO_READABLE_PASSWORD)
         return kept
     }
 

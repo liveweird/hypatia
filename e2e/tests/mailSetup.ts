@@ -19,6 +19,8 @@ export interface MailSettings {
   username: string | null;
   from: string | null;
   publicUrl: string | null;
+  /** A mail server is chosen and nothing can be sent by it, as after an upgrade to a version that seals the settings anew. */
+  unusable: boolean;
   revision: number;
 }
 
@@ -36,19 +38,20 @@ export async function settingsOf(request: APIRequestContext, token: string): Pro
 }
 
 /**
- * Saves [wanted] over whatever revision the settings are at, where they differ from it. No password goes along, so the stored one
- * stays, which only holds for the same host, port, encryption and username.
+ * Saves [wanted] over whatever revision the settings are at, where they differ from it or send nothing. No password goes along, so
+ * the stored one stays, which only holds for the same host, port, encryption and username.
  */
 async function saveOver(
   api: APIRequestContext,
   token: string,
-  wanted: Omit<MailSettings, "revision">,
+  wanted: Omit<MailSettings, "revision" | "unusable">,
   refuse: (now: MailSettings) => void = () => {},
 ): Promise<void> {
   const save = async () => {
     const now = await settingsOf(api, token);
     refuse(now);
-    if ((Object.keys(wanted) as (keyof typeof wanted)[]).every((member) => now[member] === wanted[member])) return undefined;
+    const asWanted = (Object.keys(wanted) as (keyof typeof wanted)[]).every((member) => now[member] === wanted[member]);
+    if (asWanted && !now.unusable) return undefined;
     return api.put("/api/v1/mail/settings", { headers: bearer(token), data: { ...wanted, revision: now.revision } });
   };
   let response = await save();

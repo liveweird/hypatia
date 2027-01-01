@@ -348,6 +348,17 @@ describe("The dialog of the mail settings", () => {
     expect(saves(fetchMock)).toHaveLength(1);
   });
 
+  test("another sender and public address need no password", async () => {
+    const { user, fetchMock } = setup();
+    const form = await open(user);
+    await user.clear(form.from());
+    await user.type(form.from(), "other@example.test");
+    await user.type(form.publicUrl(), "x");
+    await user.click(form.save());
+    await user.click(screen.getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => expect(saves(fetchMock)).toHaveLength(1));
+  });
+
   test("asks before it saves a server as stored that sends nothing now", async () => {
     const { user } = setup({ unusable: true });
     const form = await open(user);
