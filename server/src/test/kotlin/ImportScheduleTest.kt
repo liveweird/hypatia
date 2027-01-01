@@ -50,7 +50,6 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.ApplicationTestBuilder
-import java.net.ServerSocket
 import java.time.Instant
 import java.time.ZoneId
 import java.time.zone.ZoneOffsetTransition
@@ -322,8 +321,7 @@ class ImportScheduleTest {
         configureApp("imports.scheduleTickSeconds" to "1")
         startApplication()
         val admin = seededClient("clock", UserRole.ADMIN)
-        val closed = ServerSocket(0).use { it.localPort }
-        val connection = checkNotNull(request(ImportScheduleRequest(24)).connection).copy(host = "127.0.0.1", port = closed)
+        val connection = checkNotNull(request(ImportScheduleRequest(24)).connection).copy(host = "127.0.0.1", port = CLOSED_PORT)
         val db = admin.addDatabase(engine = DatabaseEngine.POSTGRESQL, connection = connection)
         try {
             suspendTransaction(database) { SqlText("UPDATE databases SET next_import_at = 1 WHERE id = ").bind(db.id).execute() }

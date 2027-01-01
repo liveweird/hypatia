@@ -24,7 +24,6 @@ import io.ktor.http.HttpStatusCode
 import jakarta.mail.Message
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
-import java.net.ServerSocket
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -58,8 +57,6 @@ private fun request(
     username: String? = null,
     password: String? = null,
 ) = MailSettingsTestRequest(host, port, encryption, username, password, FROM)
-
-private fun closedPort() = ServerSocket(0).use { it.localPort }
 
 /** A mailer whose send does not come back until [release]. */
 private class HeldMailer : Mailer {
@@ -169,7 +166,7 @@ class MailCheckTest {
             found += problem
         }
         expect(MailProblem.HOST_NOT_ALLOWED, SmtpScript()) { request(it, host = "169.254.169.254") }
-        expect(MailProblem.UNREACHABLE, SmtpScript()) { request(closedPort()) }
+        expect(MailProblem.UNREACHABLE, SmtpScript()) { request(CLOSED_PORT) }
         expect(MailProblem.TLS_FAILED, SmtpScript()) { request(it, encryption = MailEncryption.STARTTLS) }
         expect(MailProblem.SIGN_IN_REFUSED, SmtpScript(auth = "535 no")) { request(it, username = USERNAME, password = TYPED_PASSWORD) }
         expect(MailProblem.SENDER_REFUSED, SmtpScript(mailFrom = "550 no"))
@@ -245,7 +242,7 @@ class MailCheckTest {
     fun `the eleventh test of a minute is a 429 that says when to try again`() = testApplication {
         startedOverMailDatabase()
         val admin = mailSignedIn().first
-        val nobody = closedPort()
+        val nobody = CLOSED_PORT
         repeat(MAIL_TESTS_A_MINUTE) { assertEquals(HttpStatusCode.OK, admin.test(request(nobody)).status) }
 
         withAuditCapture { audit ->

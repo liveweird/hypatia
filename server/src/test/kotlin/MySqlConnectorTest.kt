@@ -196,8 +196,7 @@ class MySqlConnectorTest {
             assertEquals(problem, failure.problem)
             assertFalse(reader in failure.detail.orEmpty() + failure.message)
         }
-        val closed = ServerSocket(0).use { it.localPort }
-        val nobody = ConnectionTarget("127.0.0.1", closed, "x", "u", "pw", TlsMode.DISABLED, emptyList())
+        val nobody = ConnectionTarget("127.0.0.1", CLOSED_PORT, "x", "u", "pw", TlsMode.DISABLED, emptyList())
         assertEquals(ConnectionProblem.UNREACHABLE, failureOf { connector.test(nobody) }.problem)
     }
 

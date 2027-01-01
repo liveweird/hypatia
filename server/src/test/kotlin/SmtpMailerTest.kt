@@ -11,7 +11,6 @@ import jakarta.mail.MessagingException
 import jakarta.mail.SendFailedException
 import jakarta.mail.internet.AddressException
 import java.net.InetAddress
-import java.net.ServerSocket
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -82,13 +81,11 @@ class SmtpMailerTest {
 
     private fun notSent(mailer: SmtpMailer) = assertFailsWith<MailNotSentException> { sendOnce(mailer) }
 
-    private fun closedPort() = ServerSocket(0).use { it.localPort }
-
     private fun resolvingTo(address: String): (String) -> Array<InetAddress> = { _ -> arrayOf(InetAddress.getByName(address)) }
 
     @Test
     fun `a refused connection is proven not sent`() {
-        val closed = closedPort()
+        val closed = CLOSED_PORT
         val failure = notSent(mailer(closed))
         assertIs<MessagingException>(failure.cause)
         assertEquals(MailProblem.UNREACHABLE, mailProblemOf(failure))

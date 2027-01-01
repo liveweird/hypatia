@@ -21,7 +21,6 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import java.net.ServerSocket
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -243,7 +242,6 @@ class PostgresImportTest {
         PostgresSource.create().use { source ->
             source.buildStore()
             val role = source.createReader(readerPassword)
-            val closedPort = ServerSocket(0).use { it.localPort }
             val bodies = mutableListOf<String>()
             val root = LogCapture("ROOT")
             try {
@@ -251,7 +249,7 @@ class PostgresImportTest {
                     for ((expected, db) in listOf(
                         ConnectionProblem.AUTHENTICATION_FAILED to admin.catalogue(source, role, password = wrongPassword),
                         ConnectionProblem.DATABASE_NOT_FOUND to admin.catalogue(source, role, databaseName = "no_such_database"),
-                        ConnectionProblem.UNREACHABLE to admin.catalogue(source, role, password = wrongPassword, port = closedPort),
+                        ConnectionProblem.UNREACHABLE to admin.catalogue(source, role, password = wrongPassword, port = CLOSED_PORT),
                     )) {
                         val test = admin.connectionTest(db.id)
                         assertFalse(test.ok)

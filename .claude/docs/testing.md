@@ -69,7 +69,7 @@ Use it instead of hand-rolling setup.
 - **Requirement:** `:server:test` runs two forks by default (`-PtestForks=N`; `-PtestForks=1` restores one JVM and is the first thing
   to try when a test fails only in CI). Each fork is its own JVM with its own `PostgresTestSupport` container; classes of one fork run
   one after another against it. A test therefore may not assume it sees another class's rows or the suite's: no assertion about a
-  table's absolute content, no fixed path under `build/` (use `Files.createTemp*`), no fixed port (`ServerSocket(0)`), and a bounded
+  table's absolute content, no fixed path under `build/` (use `Files.createTemp*`), no fixed port (`ServerSocket(0)`; one where nobody answers is `CLOSED_PORT`, never one that was free a moment ago), and a bounded
   wait is sized for a loaded machine. The OpenAPI coverage report is merged across JVMs.
 - **Reference:** `server/build.gradle.kts`, `PostgresTestSupport.kt`, `OpenApiConformance.kt`.
 - **On GitHub** the jobs of the server tests ask for four (`ci.yml`), as many as a machine has processors. Alone it gained little (15 to 20

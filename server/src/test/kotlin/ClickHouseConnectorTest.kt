@@ -15,7 +15,6 @@ import ch.nokillswit.connectors.TableName
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
-import java.net.ServerSocket
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.AfterTest
@@ -247,10 +246,9 @@ class ClickHouseConnectorTest {
 
     @Test
     fun `a closed port, an unresolvable name and a forbidden address are unreachable`() {
-        val closed = ServerSocket(0).use { it.localPort }
         val stub = stub()
 
-        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(stub.target(port = closed)) })
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(stub.target(port = CLOSED_PORT)) })
         assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(stub.target(host = "no-such-host.invalid")) })
         assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(stub.target(host = "169.254.169.254")) })
     }

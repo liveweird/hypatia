@@ -342,9 +342,8 @@ class PostgresConnectorTest {
 
     @Test
     fun `a port nobody listens on, a name that does not resolve and an address nobody has are unreachable`() {
-        val closed = ServerSocket(0).use { it.localPort }
 
-        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(source.target(portNumber = closed)) })
+        assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(source.target(portNumber = CLOSED_PORT)) })
         assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.read(source.target(hostName = "no-such-host.invalid")) })
         assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(source.target(hostName = "169.254.169.254")) })
         assertEquals(ConnectionProblem.UNREACHABLE, problemOf { connector.test(source.target(hostName = "0.0.0.0")) })
