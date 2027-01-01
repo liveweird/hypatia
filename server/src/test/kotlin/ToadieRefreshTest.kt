@@ -51,6 +51,8 @@ private const val INTERVAL_SECONDS = 300
 private const val INTERVAL = INTERVAL_SECONDS * 1_000L
 private val PATIENT = 15.minutes.inWholeMilliseconds
 private val REVISION_HOLD = ToadieProblem.REVISION_WENT_BACK
+private const val ENTITIES = "toadie_entities"
+private const val REFERENCES = "asset_toadie_references"
 private val SOURCE_HOLD = ToadieProblem.SOURCE_IS_ANOTHER
 
 /**
@@ -1071,14 +1073,20 @@ class ToadieRefreshTest {
     }
 
     /**
-     * Statistics that say the references have pages and no row, as an ANALYZE leaves them that comes while many are being inserted:
-     * it does not count rows that are not committed. Every plan then takes the table for empty.
+     * Statistics that say the [tables] have pages and no row, as an ANALYZE leaves them that comes while many are being inserted:
+     * it does not count rows that are not committed. Every plan then takes such a table for empty.
      */
-    private fun referencesLookEmpty() = sql(
-        "DELETE FROM pg_statistic WHERE starelid = 'asset_toadie_references'::regclass",
-        "UPDATE pg_class SET reltuples = 0, relpages = pg_relation_size(oid) / 8192 WHERE oid = 'asset_toadie_references'::regclass",
-    )
+    private fun looksEmpty(vararg tables: String) = tables.forEach { table ->
+        sql(
+            "DELETE FROM pg_statistic WHERE starelid = '$table'::regclass",
+            "UPDATE pg_class SET reltuples = 0, relpages = pg_relation_size(oid) / 8192 WHERE oid = '$table'::regclass",
+        )
+    }
 
+    /**
+     * Fails when a statement meets the limit of 30 s, not when one is merely slower: without the two ANALYZE of the entities, and with
+     * NOT EXISTS in `returning`, the last accepted publish ended so after 39 s (2027-01-01).
+     */
     @Test
     fun `publishes with thousands of references end in seconds whatever the statistics say`() = runBlocking<Unit> {
         val count = 10_000
@@ -1097,8 +1105,8 @@ class ToadieRefreshTest {
                 "ORDER BY a.id DESC LIMIT 200) a, generate_series(1, 50) g",
         )
         fun resolved() = rows("SELECT count(*) FROM asset_toadie_references WHERE toadie_id IS NOT NULL").single()
-        suspend fun timed(what: String, attempt: suspend () -> ToadieAttempt) {
-            referencesLookEmpty()
+        suspend fun timed(what: String, vararg empty: String = arrayOf(REFERENCES), attempt: suspend () -> ToadieAttempt) {
+            looksEmpty(*empty)
             val started = TimeSource.Monotonic.markNow()
             val done = attempt()
             println("publish of $count entities and 10000 references, $what: ${started.elapsedNow()}")
@@ -1112,7 +1120,13 @@ class ToadieRefreshTest {
         toadie.entities = reading(count)
         assertEquals(ToadieAttempt.Failed(REVISION_HOLD), later(revision = 4))
         timed("accepted, every id another") { refresh.refresh(asked = true, accept = REVISION_HOLD) }
-        toadie.entities = reading(count, " again")
+        // The same ids, so every reference comes back by its id, and what misleads is known of the entities.
+        assertEquals(ToadieAttempt.Failed(REVISION_HOLD), later(revision = 3))
+        timed("accepted, every id the same", ENTITIES) { refresh.refresh(asked = true, accept = REVISION_HOLD) }
+        toadie.entities = reading(0)
+        assertEquals(ToadieAttempt.Failed(REVISION_HOLD), later(revision = 2))
+        timed("accepted, nothing known of either", ENTITIES, REFERENCES) { refresh.refresh(asked = true, accept = REVISION_HOLD) }
+        toadie.entities = reading(0, " again")
         timed("nothing to change in the references") { later(revision = 5) }
     }
 
@@ -1240,6 +1254,7 @@ class ToadieRefreshTest {
         try {
             for (shift in listOf(0, 1_000)) {
                 toadie.entities = reading(shift)
+                looksEmpty("toadie_relations", "toadie_entity_teams")
                 var read = TimeSource.Monotonic.markNow()
                 toadie.beforeReturn = { read = TimeSource.Monotonic.markNow() }
 

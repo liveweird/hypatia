@@ -131,14 +131,24 @@ private suspend fun namesakes(): List<ToadieMeant> = SqlText(
 /**
  * The set aside references whose entity is there again, with the id and the names (without case) they were set aside with, and of
  * which their asset has no reference of that kind. Never by names alone.
+ *
+ * Who has which entity is a window over one reading of the references, not a NOT EXISTS: an accepted publish has just taken the
+ * entity from every one of them, so the planner expects none that has one and would walk the whole index of ids for each.
  */
 private suspend fun returning(): List<ToadieMeant> = SqlText(
-    "SELECT x.id AS reference, e.id AS entity, e.blueprint, e.identifier, e.title, " +
-        "e.blueprint = x.toadie_last_blueprint AND e.identifier = x.toadie_last_identifier AS exact " +
-        "FROM asset_toadie_references x JOIN toadie_entities e ON e.id = x.toadie_last_id AND e.gone_since IS NULL " +
-        "AND LOWER(e.blueprint) = LOWER(x.toadie_last_blueprint) AND LOWER(e.identifier) = LOWER(x.toadie_last_identifier) " +
-        "WHERE x.toadie_last_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM asset_toadie_references o " +
-        "WHERE o.asset_id = x.asset_id AND o.kind = x.kind AND o.toadie_id = e.id)",
+    """SELECT c.reference, c.entity, c.blueprint, c.identifier, c.title, c.exact FROM (
+           SELECT b.*, bool_or(b.held) OVER (PARTITION BY b.asset_id, b.kind, b.entity) AS taken FROM (
+               SELECT x.id AS reference, x.asset_id, x.kind, e.id AS entity, e.blueprint, e.identifier, e.title,
+                      e.blueprint = x.toadie_last_blueprint AND e.identifier = x.toadie_last_identifier AS exact, FALSE AS held
+                 FROM asset_toadie_references x JOIN toadie_entities e ON e.id = x.toadie_last_id AND e.gone_since IS NULL
+                      AND LOWER(e.blueprint) = LOWER(x.toadie_last_blueprint)
+                      AND LOWER(e.identifier) = LOWER(x.toadie_last_identifier)
+                WHERE x.toadie_last_id IS NOT NULL
+               UNION ALL
+               SELECT o.id, o.asset_id, o.kind, o.toadie_id, NULL, NULL, NULL, NULL, TRUE
+                 FROM asset_toadie_references o WHERE o.toadie_id IS NOT NULL
+           ) b
+       ) c WHERE NOT c.taken""",
 ).rows { it.toadieMeant() }
 
 /** What a publish has to know of the references before it writes the entities: the copy of before is there only until then. */

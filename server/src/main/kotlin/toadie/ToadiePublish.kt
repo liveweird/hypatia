@@ -7,8 +7,9 @@ import org.jetbrains.exposed.v1.r2dbc.R2dbcDatabase
 /*
  * Moving a staged reading into the copy: one transaction that holds the status row from its first statement to its commit
  * (`.claude/docs/persistence.md` "Toadie copy"). Only what differs is written. Teams and relations are compared with `EXCEPT`,
- * which sorts or hashes whatever the planner believes about the tables. A publish never writes `suggestions`: an approval locks
- * suggestion rows and then shares the status row, so the other order could deadlock.
+ * which sorts or hashes whatever the planner believes about the tables; the join that then deletes them needs statistics. A
+ * publish never writes `suggestions`: an approval locks suggestion rows and then shares the status row, so the other order
+ * could deadlock.
  */
 
 /** How a publish ended. */
@@ -53,10 +54,14 @@ internal class ToadiePublisher(private val database: R2dbcDatabase) {
         // no row, and joins the relations to the entities by a nested loop that does not end within the statement timeout.
         SqlText("ANALYZE toadie_staged_entities").execute()
         SqlText("ANALYZE toadie_staged_relations").execute()
+        // The copy too: an ANALYZE of autovacuum that came while a reading was being written counted none of it.
+        SqlText("ANALYZE toadie_entities, toadie_entity_teams, toadie_relations").execute()
         // Read from the copy as it is, before the reading renames anything.
         val before = if (hold == null) beforeOrdinaryPublish() else beforeAcceptedPublish(claim.number, hold)
         val ties = if (hold == null) emptyList() else tiesBeforeAcceptedPublish()
         writeEntities(claim.number, claim.takenAt)
+        // Once more: the copy may have been empty until now, and the references are joined to it.
+        SqlText("ANALYZE toadie_entities").execute()
         writeTeams(claim.number)
         writeRelations(claim.number)
         // Owners before references: the order of the locks.

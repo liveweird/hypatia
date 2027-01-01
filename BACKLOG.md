@@ -20,10 +20,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
   there and the other reference shows it. It deserves words of its own, and could come back as soon as the other one is removed.
 - [new] **"It is the same Toadie at a new address" in the connection's form**, instead of the SQL statement of
   `.claude/docs/persistence.md` "Toadie copy (V27)": a changed server address is held back as another source today.
-- [next] **An accepted reading of Toadie can still run into the 30 s limit** with thousands of references. On GitHub one publish of 10,000 took 32 s
-  and failed, the same commit 3.9 s beside it (`ToadieRefreshTest`, "whatever the statistics say", 2026-12-31). The last good copy
-  stays. Suspected, not proven: `writeToadieReferences` sets the references aside and asks which come back before `giveToadieIds`
-  runs its `ANALYZE`, so those statements are planned on statistics that mislead.
 - [parked] **GraphQL API** for other applications, as Toadie has.
 
 ## Importing
