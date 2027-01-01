@@ -193,6 +193,30 @@ class DatabaseBusyTest {
         }
 
     @Test
+    fun `a decision about a flow from another database gives up on that one too, and names it`() = testApplication {
+        val admin = setUp()
+        withSuggestingKey { key ->
+            val source = admin.fixture(key)
+            val result = admin.fixture(key)
+            val from = source.asset("customers.email").id
+            val to = result.asset("orders.customer_id").id
+            admin.link(LinkKind.DERIVED_FROM, to, from)
+            val request = LineageExemptionRequest(from, to, source.classification)
+            val before = snapshot(result.database)
+            val holder = holdDatabases(source.database)
+            try {
+                val refused = admin.postJson("/api/v1/lineage/exemptions", request)
+                assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
+                refused.assertBusy(source.database)
+            } finally {
+                holder.release()
+            }
+            assertEquals(before, snapshot(result.database))
+            assertEquals(HttpStatusCode.Created, admin.postJson("/api/v1/lineage/exemptions", request).status)
+        }
+    }
+
+    @Test
     fun `an approval of a reference gives up on a publish that writes references, decides nothing and stands in its way with nothing`() =
         testApplication {
             val admin = setUp()

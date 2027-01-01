@@ -5,7 +5,9 @@ import ch.nokillswit.authz.NotFoundException
 import ch.nokillswit.authz.TypedConflictException
 import ch.nokillswit.infra.db.EventLog
 import ch.nokillswit.infra.db.SqlText
+import ch.nokillswit.infra.db.encodeParams
 import ch.nokillswit.infra.db.id
+import ch.nokillswit.infra.db.insertRows
 import ch.nokillswit.infra.db.long
 import ch.nokillswit.infra.db.text
 import ch.nokillswit.infra.db.textOrNull
@@ -47,15 +49,15 @@ data class LineageExemptionResponse(
 )
 
 /**
- * The decisions that a result does not need a classification. A decision is metadata of the result: it is written under the shared
- * lock on the result's database like every other write to an asset (`.claude/docs/persistence.md` "Locks and cooperating writers"),
- * in one transaction with the result's history line. It does not change the asset's revision, and an import never touches it. The
- * note stays on the row: no history line, audit event or log holds it.
+ * The decisions that a result does not need a classification. A decision is metadata of the result, about a flow that has two ends:
+ * it is made under the shared lock on the databases of both, as a link is (`.claude/docs/persistence.md` "Locks and cooperating
+ * writers"), and goes with either of them, in one transaction with the result's history line. It does not change the asset's
+ * revision, and an import never touches it. The note stays on the row: no history line, audit event or log holds it.
  */
 class LineageExemptionService(private val database: R2dbcDatabase) {
     private val events = EventLog(database, AssetEvents)
 
-    /** One decision; null when there is none, or when one of its two columns has left the catalog. */
+    /** One decision; null when there is none, or when one of its two columns cannot be told (its database is damaged). */
     suspend fun read(id: UInt): LineageExemptionResponse? = suspendTransaction(database) {
         val row = SqlText(
             "SELECT e.from_id, e.to_id, e.note, e.created_at, u.name AS created_by_name, c.id, c.key, c.name, c.category, c.color " +
@@ -76,19 +78,19 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
     }
 
     /**
-     * Records the decision and returns it as saved: built in the same transaction, so that a source that leaves the catalog
-     * meanwhile (its database is not locked) does not turn what was written and audited into a `404`. `404` when there is no
-     * such asset, `400` when the two are not two columns or the classification is unknown, `409` when the result is not to check
-     * for it now or the decision is there already. The result's row is locked `FOR NO KEY UPDATE` and the classification `FOR
-     * SHARE` after the result's database, and only then is the flow judged, by the one rule: a mark that is being put on the
-     * result is seen, and the classification is not deleted meanwhile.
+     * Records the decision and returns it as saved, built in the same transaction. Both databases are shared, so neither leaves the
+     * catalog while the decision is made, which would leave one behind that can never apply. `404` when there is no such asset,
+     * `400` when the two are not two columns or the classification is unknown, `409` when the result is not to check for it now or
+     * the decision is there already. The result's row is locked `FOR NO KEY UPDATE` and the classification `FOR SHARE` after the
+     * databases, and only then is the flow judged, by the one rule: a mark that is being put on the result is seen, and the
+     * classification is not deleted meanwhile.
      */
     suspend fun create(request: LineageExemptionRequest, actingUserId: UInt): LineageExemptionResponse {
         val note = optionalText(request.note, "note", MAX_NOTE_LENGTH)
         val (fromId, toId, classificationId) = request
         if (fromId == toId) throw BadRequestException(NOT_TWO_COLUMNS)
         return suspendTransaction(database) {
-            shareDatabasesOf(listOf(toId))
+            shareDatabasesOf(listOf(fromId, toId))
             lockAssetsAndClassifications(listOf(toId), listOf(classificationId))
             val ends = assetRefs(listOf(fromId, toId))
             val source = ends[fromId] ?: throw NotFoundException("Asset $fromId not found")
@@ -118,8 +120,9 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
      * Takes a decision back (also one whose flow is gone) and leaves its history line on the result; `404` when there is none.
      * With [onlySilent] it is taken back only while it says nothing now (a person clearing one they saw listed as such), and is
      * `409` when the rule finds its pair as decided about again. It is judged by the one rule under the locks of [create], so a
-     * mark that is being taken off the result column itself is waited for and seen. Like [create] it does not lock the source's
-     * database, nor what the result inherits its marks from: a change there that is saved later comes after the clearing.
+     * mark that is being taken off the result column itself is waited for and seen. It does not lock the source's database: the
+     * deletion of that one takes the same row, and whichever comes second finds it gone. Nor does it lock what the result inherits
+     * its marks from: a change there that is saved later comes after the clearing.
      */
     suspend fun delete(id: UInt, actingUserId: UInt, onlySilent: Boolean = false) = suspendTransaction(database) {
         // What a row names never changes, so the read that says what to lock needs no lock of its own.
@@ -141,7 +144,7 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
             .sql(" RETURNING from_id, classification_id")
             .rows { it.id("from_id") to it.id("classification_id") }
             .singleOrNull() ?: throw NotFoundException(EXEMPTION_NOT_FOUND)
-        // The source may have left the catalog with its database, and the history still says which column it was.
+        // Whatever became of the source (its database may be damaged), the history says which column it was.
         val params = eventParams(classificationKey(classificationId), pathOfAnyAsset(fromId), fromId)
         events.createInTransaction(toId, actingUserId, AssetEventType.EXEMPTION_REMOVED.name, params)
     }
@@ -151,21 +154,43 @@ class LineageExemptionService(private val database: R2dbcDatabase) {
         SqlText("SELECT key FROM classifications WHERE id = ").bind(id).rows { it.text("key") }.single()
 }
 
-/** Removes the decisions about the results of a database that leaves the catalog, in the caller's transaction (it holds the row). */
-internal suspend fun removeLineageExemptionsOfDatabase(databaseId: UInt) {
-    removeLineageExemptions(SqlText("to_id IN (SELECT a.id FROM assets a WHERE a.database_id = ").bind(databaseId).sql(")"))
+/** A decision that goes with the database of its source, while the database of its result stays. */
+private class LostDecision(val fromId: UInt, val toId: UInt, val classification: String)
+
+/**
+ * Removes the decisions about the flows into and out of a database that leaves the catalog, in the caller's transaction (it holds the
+ * row, and by [lockCrossDatabaseLinks] no other database leaves meanwhile). Where the result is in another database, which stays, it
+ * gets the line in its history that taking the decision back leaves.
+ */
+internal suspend fun removeLineageExemptionsOfDatabase(databaseId: UInt, actingUserId: UInt) {
+    // Joined to both ends. Two `IN (the assets of the database)` under an `OR` would be compared one by one for a large database.
+    val ends = "JOIN assets f ON f.id = x.from_id JOIN assets t ON t.id = x.to_id"
+    val which = SqlText("$ends WHERE ").bind(databaseId).sql(" IN (f.database_id, t.database_id)")
+    val lost = SqlText("WITH gone AS (").add(deletionOf(which)).sql(
+        " RETURNING id, from_id, to_id, classification_id) SELECT g.from_id, g.to_id, c.key FROM gone g JOIN assets r ON r.id = g.to_id " +
+            "JOIN classifications c ON c.id = g.classification_id WHERE r.database_id <> ",
+    ).bind(databaseId).sql(" ORDER BY g.id").rows { LostDecision(it.id("from_id"), it.id("to_id"), it.text("key")) }
+    // The source is in the database that is removed, whether or not that database can be told any more.
+    val sources = assetRefs(lost.mapTo(HashSet()) { it.fromId }, ofDamagedDatabases = true)
+    val now = System.currentTimeMillis()
+    AssetEvents.insertRows(lost) {
+        this[AssetEvents.ownerId] = it.toId
+        this[AssetEvents.userId] = actingUserId
+        this[AssetEvents.timestamp] = now
+        this[AssetEvents.eventType] = AssetEventType.EXEMPTION_REMOVED.name
+        this[AssetEvents.params] = encodeParams(eventParams(it.classification, sources.getValue(it.fromId).path, it.fromId))
+    }
 }
 
 /** Removes the decisions about a classification that is deleted, in the caller's transaction (it holds the classification's row). */
 internal suspend fun removeLineageExemptionsOfClassification(classificationId: UInt) {
-    removeLineageExemptions(SqlText("classification_id = ").bind(classificationId))
+    deletionOf(SqlText("WHERE x.classification_id = ").bind(classificationId)).execute()
 }
 
-/** In id order, so that the two removals, which hold nothing in common, never wait for each other in a circle. */
-private suspend fun removeLineageExemptions(which: SqlText) {
-    SqlText("DELETE FROM lineage_exemptions WHERE id IN (SELECT id FROM lineage_exemptions WHERE ").add(which)
-        .sql(" ORDER BY id FOR UPDATE)").execute()
-}
+/** In id order, so that the removals of a database and of a classification never wait for each other in a circle. */
+private fun deletionOf(which: SqlText): SqlText =
+    SqlText("DELETE FROM lineage_exemptions WHERE id IN (SELECT x.id FROM lineage_exemptions x ").add(which)
+        .sql(" ORDER BY x.id FOR UPDATE OF x)")
 
 private class StoredExemption(
     val fromId: UInt,

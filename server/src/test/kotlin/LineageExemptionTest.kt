@@ -51,13 +51,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeout
 import org.jetbrains.exposed.v1.r2dbc.transactions.suspendTransaction
 
 private const val EXEMPTIONS = "/api/v1/lineage/exemptions"
-
-/** The most a request that must not wait for a held transaction may take, on a loaded machine. */
-private const val HELD_MILLIS = 15_000L
 
 private val EXEMPTION_EVENTS = setOf(AssetEventType.EXEMPTION_ADDED, AssetEventType.EXEMPTION_REMOVED)
 
@@ -421,7 +417,7 @@ class LineageExemptionTest {
     }
 
     @Test
-    fun `the decisions of a database that leaves the catalog go with it when the result is there, and stay when the source is`() =
+    fun `the decisions of a database that leaves the catalog go with it, whether the result is there or the source`() =
         testApplication {
             usePostgresTestcontainer()
             val admin = catalogAdmin()
@@ -443,24 +439,58 @@ class LineageExemptionTest {
             assertEquals(HttpStatusCode.NotFound, admin.takeBack(leaving.id).status)
             assertEquals(HttpStatusCode.OK, admin.read(kept.id).status)
 
-            // The source's database: the link goes, so the row says nothing, and it can no longer be read.
+            // The source's database: the decision goes too, and the result, which stays, says so in its history.
             val to = stays.id("s.result.id")
             assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${sources.database.id}").status)
-            assertEquals(1L, rowsOf(classification))
+            assertEquals(0L, rowsOf(classification))
             assertEquals(HttpStatusCode.NotFound, admin.read(kept.id).status)
+            assertEquals(HttpStatusCode.NotFound, admin.takeBack(kept.id).status)
             assertEquals(emptyList(), admin.lineageOf(stays.database).single().classifications)
             admin.refused(
                 LineageExemptionRequest(from.id, to, classification.id),
                 HttpStatusCode.NotFound,
                 "Asset ${from.id} not found",
             )
-
-            // It can still be taken back, and the result's history says which column the source was.
-            assertEquals(HttpStatusCode.NoContent, admin.takeBack(kept.id).status)
-            val removed = admin.exemptionEvents(to).first()
-            assertEquals(AssetEventType.EXEMPTION_REMOVED, removed.type)
+            val (removed, added) = admin.exemptionEvents(to).also { assertEquals(2, it.size) }
+            assertEquals(AssetEventType.EXEMPTION_REMOVED to AssetEventType.EXEMPTION_ADDED, removed.type to added.type)
+            assertEquals(added.params, removed.params, "the classification and the source, and never the note")
             assertEquals(from.path, removed.params["other"])
         }
+
+    @Test
+    fun `a database takes the decisions about its own flows and both ways along, and leaves those of others`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val columns = arrayOf("a", "b", "c", "d")
+        val leaves = admin.fixture(schema("s", table("t", *columns)))
+        val stays = admin.fixture(schema("s", table("t", *columns)))
+        val classification = admin.addClassification()
+        suspend fun decide(from: AssetResponse, to: AssetResponse): LineageExemptionResponse {
+            admin.link(LinkKind.DERIVED_FROM, to.id, from.id)
+            return admin.exempt(LineageExemptionRequest(from.id, to.id, classification.id))
+        }
+        admin.mark(leaves.asset("s.t.a"), classification)
+        admin.mark(stays.asset("s.t.a"), classification)
+        decide(leaves.asset("s.t.a"), leaves.asset("s.t.b"))
+        decide(stays.asset("s.t.a"), leaves.asset("s.t.c"))
+        decide(leaves.asset("s.t.a"), stays.asset("s.t.b"))
+        decide(leaves.asset("s.t.a"), stays.asset("s.t.c"))
+        val other = decide(stays.asset("s.t.a"), stays.asset("s.t.d"))
+
+        assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${leaves.database.id}").status)
+
+        assertEquals(1L, rowsOf(classification))
+        assertEquals(HttpStatusCode.OK, admin.read(other.id).status)
+        val lines = listOf("b", "c", "d").map { column -> admin.exemptionEvents(stays.id("s.t.$column")).map { it.type } }
+        val gone = listOf(AssetEventType.EXEMPTION_REMOVED, AssetEventType.EXEMPTION_ADDED)
+        assertEquals(listOf(gone, gone, listOf(AssetEventType.EXEMPTION_ADDED)), lines)
+        // The results that left have no line: nobody can read their history.
+        val silent = suspendTransaction(sharedDatabaseForTests()) {
+            SqlText("SELECT count(*) FROM asset_events WHERE event_type = 'EXEMPTION_REMOVED' AND asset_id = ")
+                .bindAnyId(listOf(leaves.id("s.t.b"), leaves.id("s.t.c"))).long()
+        }
+        assertEquals(0L, silent)
+    }
 
     @Test
     fun `deleting a classification deletes the decisions about it, and writes no history line`() = testApplication {
@@ -818,22 +848,43 @@ class LineageExemptionTest {
     }
 
     @Test
-    fun `a decision does not wait for the deletion of the source's database, and leaves a row that says nothing`() = testApplication {
+    fun `a damaged database takes the decisions about what comes from it along, and the line still names the source`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val flow = admin.across()
+        admin.exempt(flow.request())
+        DamagedRows.forget()
+        try {
+            damage("databases", "engine = 'NOT_OURS'", flow.source.database.id)
+            assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${flow.source.database.id}").status)
+        } finally {
+            damage("databases", "engine = 'POSTGRESQL'", flow.source.database.id)
+            DamagedRows.forget()
+        }
+        assertEquals(0L, rowsOf(flow.classification))
+        val removed = admin.exemptionEvents(flow.to).first()
+        assertEquals(AssetEventType.EXEMPTION_REMOVED, removed.type)
+        assertEquals(flow.source.asset("s.source.id").path, removed.params["other"])
+    }
+
+    @Test
+    fun `a decision waits for the deletion of the source's database, and then finds nothing to decide about`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         val flow = admin.across()
         val person = person()
-        // The deletion has removed the link and stops where it marks the assets: FOR SHARE, which a foreign key passes.
+        // The deletion stops where it marks the assets, after it took the decisions along.
         val held = holdLocks("SELECT id FROM assets WHERE id = ${flow.from} FOR SHARE")
-        val decided = try {
+        try {
             coroutineScope {
                 val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
                 try {
                     awaitBlockedBy(held.pid)
-                    val created = withTimeout(HELD_MILLIS) { person.exempt(flow.request()) }
+                    val deciding = async(Dispatchers.IO) { person.postJson(EXEMPTIONS, flow.request()) }
+                    awaitBlockedBehindWaiterOf(held.pid)
                     held.release()
                     assertEquals(HttpStatusCode.NoContent, deleting.await().status)
-                    created
+                    assertEquals(HttpStatusCode.NotFound, deciding.await().status)
                 } finally {
                     held.release()
                 }
@@ -841,15 +892,12 @@ class LineageExemptionTest {
         } finally {
             held.release()
         }
-        assertEquals(1L, rowsOf(flow.classification))
-        assertEquals(nothing, person.said(flow.result, flow.classification))
-        assertEquals(HttpStatusCode.NotFound, person.read(decided.id).status)
-        assertEquals(HttpStatusCode.NoContent, person.takeBack(decided.id).status)
         assertEquals(0L, rowsOf(flow.classification))
+        assertEquals(emptyList(), admin.exemptionEvents(flow.to))
     }
 
     @Test
-    fun `the deletion of the source's database does not wait for a decision that is being made`() = testApplication {
+    fun `the deletion of the source's database waits for a decision that is being made, and takes it along`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         val flow = admin.across()
@@ -861,15 +909,11 @@ class LineageExemptionTest {
                 val deciding = async(Dispatchers.IO) { first.postJson(EXEMPTIONS, flow.request()) }
                 try {
                     awaitBlockedBy(held.pid)
-                    val deleted = withTimeout(HELD_MILLIS) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
-                    assertEquals(HttpStatusCode.NoContent, deleted.status)
+                    val deleting = async(Dispatchers.IO) { admin.delete("/api/v1/databases/${flow.source.database.id}") }
+                    awaitBlockedBehindWaiterOf(held.pid)
                     held.release()
-                    // Answered as it was saved, though a read by id has no source to tell by now.
-                    val answer = deciding.await()
-                    assertEquals(HttpStatusCode.Created, answer.status, answer.bodyAsText())
-                    val created = answer.body<LineageExemptionResponse>()
-                    assertEquals(flow.from to flow.to, created.from.id to created.to.id)
-                    assertEquals(HttpStatusCode.NotFound, first.read(created.id).status)
+                    assertEquals(HttpStatusCode.Created, deciding.await().status)
+                    assertEquals(HttpStatusCode.NoContent, deleting.await().status)
                 } finally {
                     held.release()
                 }
@@ -877,8 +921,46 @@ class LineageExemptionTest {
         } finally {
             held.release()
         }
-        assertEquals(1L, rowsOf(flow.classification))
-        assertEquals(nothing, admin.said(flow.result, flow.classification))
+        assertEquals(0L, rowsOf(flow.classification))
+        assertEquals(
+            listOf(AssetEventType.EXEMPTION_REMOVED, AssetEventType.EXEMPTION_ADDED),
+            admin.exemptionEvents(flow.to).map { it.type },
+        )
+    }
+
+    /** They hold no lock in common but the decision's own row, and one of them removes it: there is one line, and no circle. */
+    @Test
+    fun `a removal that meets the deletion of the source's database leaves one line, whichever comes first`() = testApplication {
+        usePostgresTestcontainer()
+        val admin = catalogAdmin()
+        val person = person()
+        for (removalFirst in listOf(true, false)) {
+            val flow = admin.across()
+            val decided = person.exempt(flow.request())
+            val held = holdLocks("SELECT id FROM lineage_exemptions WHERE id = ${decided.id} FOR UPDATE")
+            try {
+                coroutineScope {
+                    val removal: suspend () -> HttpResponse = { person.takeBack(decided.id) }
+                    val deletion: suspend () -> HttpResponse = { admin.delete("/api/v1/databases/${flow.source.database.id}") }
+                    val (one, two) = if (removalFirst) removal to deletion else deletion to removal
+                    val first = async(Dispatchers.IO) { one() }
+                    try {
+                        awaitBlockedBy(held.pid)
+                        val second = async(Dispatchers.IO) { two() }
+                        awaitBlockedBehindWaiterOf(held.pid)
+                        held.release()
+                        assertEquals(HttpStatusCode.NoContent, first.await().status)
+                        assertEquals(if (removalFirst) HttpStatusCode.NoContent else HttpStatusCode.NotFound, second.await().status)
+                    } finally {
+                        held.release()
+                    }
+                }
+            } finally {
+                held.release()
+            }
+            assertEquals(0L, rowsOf(flow.classification))
+            assertEquals(1, admin.exemptionEvents(flow.to).count { it.type == AssetEventType.EXEMPTION_REMOVED })
+        }
     }
 
     @Test

@@ -98,7 +98,8 @@ export interface paths {
         /**
          * Remove a database from the catalog
          * @description ADMIN only. Everything catalogued under it leaves the catalog with it, as do the links into it and the
-         *     decisions that one of its columns does not need a classification. The database itself is not touched.
+         *     decisions about a flow into or out of one of its columns (that the result does not need a classification); a result in
+         *     another database keeps an `EXEMPTION_REMOVED` line in its history. The database itself is not touched.
          *     `409` while an import of it is running.
          */
         delete: operations["deleteDatabase"];
@@ -1218,8 +1219,8 @@ export interface paths {
          *     there), with that decision. `state=SILENT` lists the decisions that say nothing now, because their pair would not be to
          *     check (a column is no longer in its database, no link in force is left or only aggregations are, the result is marked,
          *     the source no longer carries the classification), each with `silentBecause`. Every decision that can be told is in
-         *     exactly one of the two. A decision one of whose columns has left the catalog with its database is in neither. Ordered
-         *     by classification in the order of the registry, then by the path of the result, then by the source; there is no `sort`.
+         *     exactly one of the two. Ordered by classification in the order of the registry, then by the path of the result, then by
+         *     the source; there is no `sort`.
          *     Two reads run at once; another is `429`. Each database query of a read has 5 seconds, so a read can take longer than
          *     that in all; a query that takes longer, or needs more temporary disk space than the database gives it, stops the read
          *     with `400`, and a classification or a database with fewer results may then be listed. No integration key reaches this.
@@ -1272,7 +1273,7 @@ export interface paths {
         };
         /**
          * Get one decision that a result does not need a classification
-         * @description Any authenticated user. `404` also when one of its two columns has left the catalog with its database. A decision is
+         * @description Any authenticated user. `404` also once the database of one of its two columns has left the catalog. A decision is
          *     readable while its flow says nothing (the result is marked, or the link or a column is gone).
          */
         get: operations["getLineageExemption"];

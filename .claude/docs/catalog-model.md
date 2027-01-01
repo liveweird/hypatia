@@ -141,7 +141,7 @@ does a person's decision that the result does not need the classification.
 **Does not need** (`catalog/LineageExemptions.kt`, table `lineage_exemptions`, V24; `POST`, `GET` and `DELETE
 /api/v1/lineage/exemptions`). Any signed-in person may say, of one pair to check and one classification, that the result does not need
 it, with a reason if they like (`note`, at most 2,000 characters), and any signed-in person may take that back. No integration key can:
-it silences a warning, which is a person's judgement. It is metadata of the result: written under its database's share lock, with
+it silences a warning, which is a person's judgement. It is metadata of the result: made under the share locks of both databases and taken back under that of the result's, with
 `EXEMPTION_ADDED` or `EXEMPTION_REMOVED` (the classification by key, the source column) in the result's history, and without touching
 its revision. The **note is on the row alone**: in no history line, audit event, log or agent's answer. `409` when the pair is not to
 check for the classification, or is decided about already. A read lists a decided pair as `exempt`, not as `toCheck`.
@@ -158,7 +158,7 @@ A decision is keyed on the **source column, the result column and the classifica
 | A column is REMOVED by an import | says nothing (`COLUMN_REMOVED`; its links are inactive); it speaks again when the column is back |
 | A column is renamed, or taken over by an import | follows it: the id is the same |
 | The result's database is deleted | is deleted with it |
-| The source's database is deleted | stays and says nothing, and no read shows it: by id it is `404`, so only somebody who already has the id can still take it back |
+| The source's database is deleted | is deleted with it, with an `EXEMPTION_REMOVED` line in the result's history (those left from before V38 went without one) |
 | The classification is deleted | is deleted with it, without a history line: nothing carries it, so it says nothing |
 
 **The list** (`GET /api/v1/lineage/checks`) is the same rule over the whole catalog, for any signed-in person and no key: with `state`
@@ -171,7 +171,7 @@ taking it back: the same request, history line and audit event, with `onlySilent
 since the person saw it is not lost: it is judged by the rule once more, under the locks of deciding, and is `409`
 `lineage-decision-applies` and stays. One that is silent for another reason by then is cleared, and one that is gone is `404`. Without
 the parameter a decision is taken back whatever it says. Neither list holds a decision about anything in a damaged database or of
-a damaged classification, or whose source left the catalog with its database. The list is paged, narrowed by
+a damaged classification. The list is paged, narrowed by
 `classification` and by the result's `databaseId`, and ordered by classification (the registry's order), result path and source. At most
 two reads run at once (`429`) and each statement has 5 s: past that the answer is a `400` that asks for a narrower question, which a
 catalog of millions of column links can reach (`persistence.md` has the figures).
@@ -181,7 +181,7 @@ at one end of its flows, said by `as`: as a **result** (`RESULT`, the default), 
 (`SOURCE`), the results that are to check because of it, so those of the flows that start at this column, wherever it has the
 classification from (itself, its table, its schema or its database). Anything else, or the parameter twice, is `400`. A row is to
 check, decided (with its note, who and when) or a decision that says nothing now (`silentBecause`, as on the list); what the list
-leaves out is left out here too, a decision about a result in a damaged or deleted database included. Ordered by classification (the
+leaves out is left out here too, a decision about a result in a damaged database included. Ordered by classification (the
 registry's order), then by the path of the column at the other end (the source, or for `SOURCE` the result), then its id; empty for
 anything but a column. At most 200 rows (`MAX_ASSET_LINEAGE_CHECKS`), the rule's kept before the silent ones, and `truncated` says
 that there are more; past the cap, which of them are kept is in no promised order. It takes neither of the list's two places and sets
@@ -952,7 +952,7 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.
 - While an import runs, the database can neither be deleted nor be pointed at another server (`409`): what is read from the old one would
   come back with the old numbers.
-- Everything else that writes to assets, their links, their references, the decisions about their results or the answers which owner counts locks the rows of the databases involved `FOR SHARE`, in id order
+- Everything else that writes to assets, their links, their references, the decisions about their results or the answers which owner counts locks the rows of the databases involved (taking a decision back: the result's alone) `FOR SHARE`, in id order
   (`shareDatabasesOf`). So metadata edits run side by side but never interleave with an import of that database.
 - None of these, nor the save or deletion of a database, waits for that row for long: after about 5 seconds, or up to twice that behind somebody else who waits
   for it, it changes nothing and answers
@@ -971,7 +971,7 @@ their old and new values. Long text is recorded as changed, without its content;
 or removed link, kept in full (`persistence.md` "Event tables"). An asset's first import is not an event, and an import
 that changes nothing writes none. What happened to a whole table or schema (removed, restored, moved) is one event on it, not one on each
 thing in it. A foreign key or a view's source that comes or goes is a change of the table that declares it. Deleting a database leaves
-a line at the other end of the links people and agents had drawn to it.
+a line at the other end of the links people and agents had drawn to it, and at a result whose decision went with its source.
 
 Imports as a whole are in `sync_runs` with a summary and the first 1,000 changes.
 

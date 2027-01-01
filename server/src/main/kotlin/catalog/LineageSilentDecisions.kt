@@ -13,8 +13,8 @@ import ch.nokillswit.infra.paging.PageRequest
 
 /**
  * The decisions that can be told and that the rule does not find as decided, narrowed as the rule is, so that each one is in exactly
- * one of the lists `EXEMPT` and `SILENT`. A decision with an end that no read tells (it left the catalog with its database, or its
- * database or classification is damaged) is in neither. [select] is what is read of each: `e` is the decision, `c` its
+ * one of the lists `EXEMPT` and `SILENT`. A decision with an end that no read tells (its database is damaged), or whose
+ * classification is damaged, is in neither. [select] is what is read of each: `e` is the decision, `c` its
  * classification and `a` its result, with `d`, `s` and `t` above it.
  *
  * What the rule found is asked for as a filter over a hashed set, `(e.id IN (...)) IS NOT TRUE`, as in [stepChecksStatement], never
@@ -49,8 +49,8 @@ internal fun silentPageStatement(classificationId: UInt?, databaseId: UInt?, pag
 /**
  * The decisions about the flows that have the column [columnId] at their end [role] and that can be told, whether they apply or not,
  * at most one past [limit]. Each is read with the columns of a row of the rule, so it names itself in `exemption_id`. The column
- * itself is judged by whoever asks; what is judged here is the one at the other end, so a decision about a result in a damaged or
- * deleted database is left out, as on the list.
+ * itself is judged by whoever asks; what is judged here is the one at the other end, so a decision about a result in a damaged database
+ * is left out, as on the list.
  */
 internal fun decisionsOfColumnStatement(columnId: UInt, role: LineageCheckRole, limit: Int): SqlText {
     val (asked, other) = when (role) {

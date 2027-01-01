@@ -384,7 +384,7 @@ class LineageCheckListTest {
     }
 
     @Test
-    fun `a silent decision is not listed when an end of it is in a damaged database or left with its database`() = testApplication {
+    fun `a silent decision is not listed when an end of it is in a damaged database, and goes with the source`() = testApplication {
         usePostgresTestcontainer()
         val admin = catalogAdmin()
         val shop = admin.shop()
@@ -408,11 +408,11 @@ class LineageCheckListTest {
         }
         person.assertLists(query, row)
 
-        // The decision stays on its row, and no list shows it: the backlog has this.
+        // The source's database takes the decision along.
         assertEquals(HttpStatusCode.NoContent, admin.delete("/api/v1/databases/${shop.source.database.id}").status)
         person.assertLists(query, emptyList())
         person.assertLists("classification=${shop.root.key}&state=EXEMPT", emptyList())
-        assertEquals(HttpStatusCode.NoContent, person.delete("/api/v1/lineage/exemptions/${decided.id}").status)
+        assertEquals(HttpStatusCode.NotFound, person.delete("/api/v1/lineage/exemptions/${decided.id}").status)
     }
 
     @Test

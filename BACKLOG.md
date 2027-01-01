@@ -45,8 +45,6 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 
 ## Finding things
 
-- [next] **Decisions whose source left the catalog with its database.** They can never apply again and no list shows them. Delete them with that
-  database (the decision would then share both databases, as a link does), or show them by path.
 - [new] **Clear several decisions that no longer apply at once**, as results are settled together.
 - [new] **Paths with something to check beyond the 500 listed.** The switch narrows the listed paths; a search that judges before it lists needs
   limits of its own.

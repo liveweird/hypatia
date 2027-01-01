@@ -21,7 +21,7 @@
   "preview": "Podgląd",
   "backToList": "Bazy danych",
   "deleteTitle": "Usunąć tę bazę danych?",
-  "deleteBody": "Baza „{{name}}” znika z katalogu razem ze schematami, tabelami i kolumnami oraz z powiązaniami do nich. Sama baza danych pozostaje nietknięta.",
+  "deleteBody": "Baza „{{name}}” znika z katalogu razem ze schematami, tabelami i kolumnami, z powiązaniami do nich i z decyzjami o powstałych z nich wynikach. Sama baza danych pozostaje nietknięta.",
   "deleteMetadata": "Usuwamy też wpisane dla nich opisy, klasyfikacje i pochodzenie.",
   "deleteFailed": "Nie udało się usunąć bazy danych",
   "toast": {

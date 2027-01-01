@@ -21,7 +21,7 @@
   "preview": "Preview",
   "backToList": "Databases",
   "deleteTitle": "Delete this database?",
-  "deleteBody": "“{{name}}” leaves the catalog with its schemas, tables and columns, and with the links into them. The database itself is not touched.",
+  "deleteBody": "“{{name}}” leaves the catalog with its schemas, tables and columns, with the links into them and with what was decided about results made from them. The database itself is not touched.",
   "deleteMetadata": "The descriptions, classifications and origins entered for them are deleted too.",
   "deleteFailed": "Failed to delete the database",
   "toast": {
