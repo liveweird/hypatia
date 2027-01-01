@@ -268,7 +268,10 @@ Everybody is signed out once, because the signing secret is new.
 - **Before upgrading**, make sure that one administrator can sign in without a mailed code (switch **Email MFA** off for the account
   under **Users**, or use single sign-on), and switch it on again afterwards. If it is too late for that, use the statement under "Mail"
   above.
-- **Going back to 0.36.0** works, and needs the mail settings saved once again there.
+- The migrations add two tables (saved filters, positions on the graph) and delete the decisions about results whose source database left
+  the catalog before.
+- **Going back to 0.36.0** works, and needs the mail settings saved once again there. Saved filters and positions stay in the database
+  and are there again after the next upgrade.
 
 ### Upgrading to 0.36.0
 

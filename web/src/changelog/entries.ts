@@ -17,6 +17,44 @@ interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: "0.37.0",
+    date: "2027-01-01",
+    en: `- **Arrange the graph your way.** Drag a schema or a table and it stays where you put it, also after you reload the page or open it in another browser. Everybody has their own arrangement, so yours changes nothing for others. What a later import adds appears beside it. **Back to automatic layout** forgets your positions, after asking.
+- **Also without a mouse.** Select a box and move it with the arrow keys, or with the **Move** buttons in its panel.
+- **Save your filters under a name.** On the pages **Tables**, **Columns**, **Graph**, **Lineage** and **Suggestions** you can keep the filters you use often and open them again with two clicks. Only you see them, unless you share them with everyone. Nobody else can change what you shared.
+- **Mail is better protected.** If somebody changes the sender or the public address directly in the database, Hypatia stops sending mail until an administrator saves the settings again. Links in mail can no longer be redirected that way.
+- **Large Toadie catalogs are read faster.** When you approve a reading that brings back thousands of references, it now ends in seconds. Before, it could run out of time and fail.
+- **Deleting a database also deletes the decisions about results made from it.** Until now they stayed behind, where nobody could see them. A result that stays in the catalog gets a line in its history.
+
+**Good to know**
+- Around one table or column the graph is always laid out automatically, so nothing can be moved there, and columns have no positions of their own yet.
+- You can keep up to 50 saved filters on each page.
+- The guide to backups now has ready commands for restoring one, on Kubernetes and with Docker Compose.
+
+**Before you update**
+- Take a backup of the database first, as always. This update adds two tables and deletes the decisions whose source database left the catalog earlier.
+- **If Hypatia sends mail, save the mail settings once after the update.** An administrator opens **Settings**, then **Outgoing mail**, checks the values, enters the password again if the mail server needs one, and saves. Until then no mail is sent: nobody can reset a password, and people who sign in with a code from an e-mail cannot sign in.
+- Make sure first that one administrator can sign in without such a code.
+- Reload the Hypatia pages you have open after the update.`,
+    pl: `- **Ułóż graf po swojemu.** Przeciągnij schemat lub tabelę, a zostaną tam, gdzie je położysz, także po odświeżeniu strony i w innej przeglądarce. Każdy ma własny układ, więc Twój niczego nie zmienia u innych. To, co doda późniejszy import, pojawia się obok. Przycisk **Wróć do układu automatycznego** usuwa Twoje pozycje, ale najpierw o to pyta.
+- **Także bez myszy.** Wybierz węzeł i przesuń go strzałkami albo przyciskami **Przesuń** w jego panelu.
+- **Zapisz filtry pod nazwą.** Na stronach **Tabele**, **Kolumny**, **Graf**, **Pochodzenie** i **Propozycje** możesz zachować często używane filtry i otworzyć je dwoma kliknięciami. Widzisz je tylko Ty, chyba że udostępnisz je wszystkim. Tego, co udostępnisz, nikt inny nie zmieni.
+- **Poczta jest lepiej chroniona.** Jeśli ktoś zmieni nadawcę lub adres publiczny bezpośrednio w bazie danych, Hypatia przestaje wysyłać pocztę, dopóki administrator/ka nie zapisze ustawień ponownie. W ten sposób nie da się już podmienić linków w wiadomościach.
+- **Duże katalogi z Toadie wczytują się szybciej.** Gdy zatwierdzisz odczyt, który przywraca tysiące odwołań, kończy się on w kilka sekund. Wcześniej mógł przekroczyć limit czasu i się nie udać.
+- **Usunięcie bazy danych usuwa też decyzje o wynikach, które z niej powstały.** Dotąd zostawały w miejscu, w którym nikt ich nie widział. Wynik, który zostaje w katalogu, dostaje wpis w historii.
+
+**Warto wiedzieć**
+- Wokół jednej tabeli lub kolumny graf zawsze układa się automatycznie, więc niczego nie da się tam przesunąć, a kolumny nie mają jeszcze własnych pozycji.
+- Na każdej stronie możesz mieć do 50 zapisanych filtrów.
+- Przewodnik po kopiach zapasowych zawiera teraz gotowe polecenia do ich przywracania, na Kubernetesie i z Docker Compose.
+
+**Przed aktualizacją**
+- Jak zawsze najpierw zrób kopię zapasową bazy danych. Ta aktualizacja dodaje dwie tabele i usuwa decyzje, których baza źródłowa zniknęła z katalogu już wcześniej.
+- **Jeśli Hypatia wysyła pocztę, po aktualizacji zapisz raz ustawienia poczty.** Administrator/ka otwiera **Ustawienia**, potem **Poczta wychodząca**, sprawdza wartości, wpisuje ponownie hasło, jeśli serwer poczty go wymaga, i zapisuje. Do tego czasu nic nie zostanie wysłane: nikt nie zresetuje hasła, a osoby, które logują się kodem z e-maila, się nie zalogują.
+- Najpierw upewnij się, że choć jedno konto administratora pozwala zalogować się bez takiego kodu.
+- Po aktualizacji odśwież otwarte strony Hypatii.`,
+  },
+  {
     version: "0.36.0",
     date: "2026-12-31",
     en: `- **Single sign-on is set in the app.** An administrator fills in a form on the page **Settings**: the provider (Okta, for example), the client ID and the client secret. The form shows the two addresses to register at the provider, ready to copy. No restart is needed.
