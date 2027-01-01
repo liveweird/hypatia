@@ -50,7 +50,9 @@ Every item opens with a tag: `[next]`, `[todo]` (confirmed), `[new]` (proposed, 
 - [new] **One picker for the link form and the Toadie dialog**: both carry a copy of what `SearchPicker` does.
 - [new] **The shared saved queries of a deleted account stay**, and nobody can change or delete them. Saved filters of such an account disappear for
   everybody; bring saved queries in line with that.
-- [next] **Positions on the graph** that a person arranged and that stay.
+- [new] **Pictures around one asset that keep their arrangement**: on the graph of a whole database the positions a person gave stay, around one
+  table or column the layout is always automatic, and so columns have no positions yet.
+- [new] **See an arranged database laid out automatically** without losing the arrangement.
 - [new] **One list of invisible characters** for the server and the web. It needs a decision on which of them a text may keep, because some
   languages need two of them.
   Variation selectors (U+FE00 to U+FE0F, U+E0100 to U+E01EF and a few Mongolian ones) belong in that decision: they are neither

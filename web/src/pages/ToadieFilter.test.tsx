@@ -35,6 +35,7 @@ function serve(browserUrl: string | null | "loading", extra: MockRoute[] = []) {
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification()] } } },
     { match: "/api/v1/owners", respond: { status: 200, body: { items: [] } } },
     { match: "/api/v1/suggestions/counts", respond: { status: 200, body: { items: [] } } },
+    { match: "/api/v1/graph/positions", respond: { status: 200, body: { level: "TABLE", positions: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
   ]);
   vi.stubGlobal("fetch", fetchMock);

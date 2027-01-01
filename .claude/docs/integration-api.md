@@ -19,7 +19,7 @@ domain the tools expose: [catalog-model.md](catalog-model.md); the language `run
   (`INTEGRATION_API_KEY_PREFIX`; the 43 characters encode 256 random bits). Anything else, an unknown key and a revoked key all
   get the same `401`; the reason (`missing_or_malformed`, `unknown_or_revoked`) is only in the audit event
   `integration.auth_failed`. A login JWT cannot authenticate here and a key cannot authenticate `/api/v1`. So no key reads or changes
-  what a person keeps for themselves there: saved filters in particular have no tool either.
+  what a person keeps for themselves there: saved filters and the positions of the boxes of the graph in particular have no tool either.
 - Only the SHA-256 digest of a key is stored (`integration_clients.key_hash`; a hash with no work factor is enough for 256 random
   bits). Authentication is one conditional update on the non-revoked row that also stamps `last_used_at`, so a revoke that
   commits first wins; the scope and the reach are read after it, under the lock it holds on the row ([persistence.md](persistence.md)). A request already authorized may finish.

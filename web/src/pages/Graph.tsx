@@ -17,6 +17,7 @@ import {
 } from "../api/graph";
 import AssetFilterPanel from "../components/AssetFilterPanel";
 import EmptyState from "../components/EmptyState";
+import GraphArrangementReset from "../components/GraphArrangementReset";
 import GraphCanvas from "../components/GraphCanvas";
 import GraphLegend from "../components/GraphLegend";
 import GraphLinkKinds from "../components/GraphLinkKinds";
@@ -26,9 +27,11 @@ import GraphSuggestedLinks from "../components/GraphSuggestedLinks";
 import GraphSuggestedOverlay from "../components/GraphSuggestedOverlay";
 import LoadingBlock from "../components/LoadingBlock";
 import PageHeader from "../components/PageHeader";
+import { useGraphPositions } from "../hooks/useGraphPositions";
 import { useSuggestedGraphLinks } from "../hooks/useSuggestedGraphLinks";
 import { useViewFilters } from "../hooks/useViewFilters";
 import { GRAPH_FIELDS, withoutOrphanSchema } from "../utils/filterFields";
+import { arrangementLevel, isArrangeable } from "../utils/graphArrangement";
 import { queryProblemDiagnostics } from "../utils/queryProblem";
 import { loadErrorMessage } from "../utils/saveError";
 import { suggestedLinksLink } from "../utils/viewLinks";
@@ -102,6 +105,9 @@ export default function Graph() {
     placeholderData: keepPreviousData,
   });
 
+  // What the person arranged, at the level shown; a picture around one asset reads none.
+  const arrangeable = isArrangeable(focusId);
+  const arrangement = useGraphPositions(arrangementLevel(focusId, level));
   const suggested = useSuggestedGraphLinks(graph, showSuggested);
   // Lines that are no longer known to be so are not drawn: while the last answer is an error there are none, even if an earlier one
   // had some.
@@ -180,6 +186,11 @@ export default function Graph() {
         )}
       </AssetFilterPanel>
       <GraphQueryBar
+        beside={
+          arrangeable && (
+            <GraphArrangementReset graph={graph.isPlaceholderData || graph.isError ? undefined : data} arrangement={arrangement} />
+          )
+        }
         draft={draft}
         onChange={setDraft}
         applied={applied}
@@ -191,6 +202,11 @@ export default function Graph() {
         refused={draft === applied ? refusedDiagnostics : []}
       />
       <GraphLegend />
+      {!arrangeable && (
+        <Text size="xs" c="dimmed">
+          {t("graph.arrange.focused")}
+        </Text>
+      )}
 
       {focusAsset.isError && (
         <Alert color="red" variant="light" title={t("graph.focus.loadFailed")}>
@@ -230,6 +246,10 @@ export default function Graph() {
           )}
           <GraphCanvas
             graph={data}
+            picture={JSON.stringify(params)}
+            stale={graph.isPlaceholderData}
+            arrangeable={arrangeable}
+            arrangement={arrangement}
             focusId={focusId}
             selectedId={selectedId}
             onSelect={setSelectedId}

@@ -59,6 +59,7 @@ class MigrationChecksumTest {
         "V37__create_sso_settings.sql" to -744976612,
         "V38__delete_decisions_without_source.sql" to -862023404,
         "V39__create_saved_filters.sql" to 1358894806,
+        "V40__create_graph_positions.sql" to -1949416040,
     )
 
     @Test

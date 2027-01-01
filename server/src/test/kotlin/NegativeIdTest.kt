@@ -13,8 +13,11 @@ import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -44,6 +47,22 @@ class NegativeIdTest {
         val filter = SavedFilterRequest("n", FilterVisibility.PRIVATE, FilterView.TABLES, emptyList())
         assertNegative400(client.putJson("/api/v1/saved-filters/-1", filter))
         assertNegative400(client.delete("/api/v1/saved-filters/-1"))
+    }
+
+    /** Where an id is no segment of the path, in a query or in a body, the decoding refuses it itself, once the caller is known. */
+    @Test
+    fun `a negative asset or database id of the graph positions is a 400`() = testApplication {
+        usePostgresTestcontainer()
+        val client = seededClient("negative-id")
+
+        val kept = client.post("/api/v1/graph/positions") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"level":"TABLE","positions":[{"assetId":-1,"x":0,"y":0}]}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, kept.status)
+        val forgotten = client.delete("/api/v1/graph/positions?level=TABLE&databaseId=-1")
+        assertEquals(HttpStatusCode.BadRequest, forgotten.status)
+        assertEquals("databaseId must be a non-negative integer", forgotten.body<ProblemDetail>().detail)
     }
 
     private suspend fun assertNegative400(response: HttpResponse) {

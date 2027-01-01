@@ -947,6 +947,22 @@ and never fails (`.claude/docs/persistence.md` "A damaged row"):
   and its total; a person can still reject a suggestion that is left out. The count of assets of an owner or a classification is of
   what is listed, but deleting one counts every asset: a count of 0 can still be a `409`.
 
+## Positions on the graph
+
+Where a person put the boxes of the graph (`graph_positions`, V40; `catalog/GraphPositions.kt`; `GET`, `POST` and `DELETE
+/api/v1/graph/positions`). **It is not metadata**: it says nothing about an asset, only how one person looks at it. So it takes no lock
+on a database, leaves no history, moves no revision, is no audit event and no integration key reaches it.
+
+- One position for each person, level and asset, in whole pixels, in the picture of the asset's own database at that level. The database
+  is read from the asset. Nobody else reads it, and nothing shares it.
+- At most 500 in one save and 5,000 kept by one person at one level: it grows with what was arranged by hand, not with the catalog. The
+  last write wins, box by box.
+- A renamed asset keeps its id and so its position. A REMOVED asset keeps its row, and is where it was when it returns.
+- A read shows only those of databases in the catalog.
+- A reset forgets the caller's positions of the named databases at one level, boxes that are not shown included.
+- Deleting a database takes everybody's positions of it, and deleting an account takes its own (`persistence.md` "Locks and
+  cooperating writers" has what a save does that crosses either).
+
 ## Locks
 
 - An import, and an update or deletion of a database, lock its `databases` row `FOR UPDATE`.

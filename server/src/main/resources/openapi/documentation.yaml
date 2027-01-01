@@ -1596,6 +1596,90 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/graph/positions:
+    get:
+      tags: [catalog]
+      operationId: getGraphPositions
+      summary: Where the caller put the boxes of the graph
+      description: |
+        Every position the caller keeps at one `level`, by `assetId`: their own only, and nobody else's are ever told. Not
+        paged: one person keeps at most 5000 at a level. A position is a place in the picture of the asset's own database at that
+        level. One of an asset that is gone from its database (`REMOVED`) is kept and listed; those of a database that is no longer
+        in the catalog are not. Integration keys cannot call this endpoint.
+      parameters:
+        - $ref: '#/components/parameters/GraphPositionLevel'
+      responses:
+        '200':
+          description: The positions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GraphPositionsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [catalog]
+      operationId: keepGraphPositions
+      summary: Keep where boxes of the graph were put
+      description: |
+        Adds the positions, and replaces those the caller keeps for the same assets at this level; each asset once. The database of
+        a position is the asset's. An id that is not an asset of the level's kind in a database of the catalog is left out without a
+        word: the screen may be older than the catalog. The last write wins, box by box. It takes no lock on a database. `409` with the
+        problem `type` `urn:hypatia:graph-position-limit` when the caller would keep more than 5000 at this level, and `409`
+        `urn:hypatia:database-busy` (`databases` empty) when another change holds what it needs for longer than about five seconds;
+        either way nothing is written. Deleting a database or an account deletes its positions. Integration keys cannot call this
+        endpoint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GraphPositionsRequest' }
+      responses:
+        '204': { description: Kept }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: >-
+            `urn:hypatia:graph-position-limit` (more than 5000 would be kept at this level) or `urn:hypatia:database-busy` (another
+            change held what the save needs; the same request may succeed a moment later). Nothing was written.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [catalog]
+      operationId: forgetGraphPositions
+      summary: Put the boxes of databases back to automatic
+      description: |
+        Forgets every position the caller keeps at this level for the named databases, those of assets that are not shown
+        included. `404` when they keep none there, also for a database that does not exist. `409` `urn:hypatia:database-busy`
+        (`databases` empty) when another change holds what it needs for longer than about five seconds, and then nothing is
+        forgotten. Integration keys cannot call this endpoint.
+      parameters:
+        - $ref: '#/components/parameters/GraphPositionLevel'
+        - name: databaseId
+          in: query
+          required: true
+          style: form
+          explode: true
+          description: Repeat the parameter for each database.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items: { type: integer, format: int32, minimum: 0 }
+      responses:
+        '204': { description: Forgotten }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`urn:hypatia:database-busy` (another change held what the reset needs). Nothing was forgotten."
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/DatabaseBusyProblem' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/lineage:
     get:
       tags: [catalog]
@@ -3731,6 +3815,12 @@ components:
         comma-separated, leftmost wins: `sort=-updatedAt,name`. The endpoint declares its
         sortable-field whitelist; unknown fields are rejected with `400`. `id` ascending is
         always appended as a deterministic tiebreaker.
+    GraphPositionLevel:
+      name: level
+      in: query
+      required: true
+      description: The level of the graph; `400` when it is absent, blank, repeated or unknown.
+      schema: { $ref: '#/components/schemas/GraphLevel' }
     NameSearch:
       name: q
       in: query
@@ -5560,6 +5650,39 @@ components:
         edges: { type: array, items: { $ref: '#/components/schemas/GraphEdge' } }
         total: { type: integer, description: Nodes that matched before the cap. }
         truncated: { type: boolean }
+    GraphPosition:
+      type: object
+      description: Where the top left corner of a box was put, in whole pixels of the picture of its database.
+      required: [assetId, x, y]
+      properties:
+        assetId: { type: integer, format: int32, minimum: 0 }
+        x: { type: integer, format: int32, minimum: -1000000, maximum: 1000000 }
+        y: { type: integer, format: int32, minimum: -1000000, maximum: 1000000 }
+    GraphPositionsRequest:
+      type: object
+      required: [level, positions]
+      properties:
+        level: { $ref: '#/components/schemas/GraphLevel' }
+        positions:
+          type: array
+          minItems: 1
+          maxItems: 500
+          description: Each asset once.
+          items: { $ref: '#/components/schemas/GraphPosition' }
+    KeptGraphPosition:
+      type: object
+      required: [assetId, databaseId, x, y]
+      properties:
+        assetId: { type: integer, format: int32 }
+        databaseId: { type: integer, format: int32, description: The database of the asset. }
+        x: { type: integer, format: int32 }
+        y: { type: integer, format: int32 }
+    GraphPositionsResponse:
+      type: object
+      required: [level, positions]
+      properties:
+        level: { $ref: '#/components/schemas/GraphLevel' }
+        positions: { type: array, items: { $ref: '#/components/schemas/KeptGraphPosition' } }
     LineageColumn:
       type: object
       required: [id, name, dataType, derivedFrom, feeds]
@@ -6990,7 +7113,8 @@ components:
             Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of
             the databases on the lists that an import or a deletion still held when the request gave up; empty when they were
             free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for;
-            empty when a reference to Toadie could not be added because a reading of Toadie was being published.
+            empty when a reference to Toadie could not be added because a reading of Toadie was being published, and for a save or
+            a reset of positions on the graph.
     ProblemDetail:
       type: object
       description: RFC 7807 problem detail. Served as `application/problem+json`.

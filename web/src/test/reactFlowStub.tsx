@@ -1,11 +1,13 @@
 /* eslint-disable react-refresh/only-export-components */
 // -- test scaffolding: mocked helpers/components share one file; fast-refresh is irrelevant under vitest.
 import { useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { vi } from "vitest";
 
 /**
  * The `@xyflow/react` stand-in: React Flow needs real DOM measurement happy-dom cannot give, so the canvas is a
  * plain list. Each node is drawn by the page's real node component (so its face is under test), each edge is
  * a span exposing its dash, arrow and label, and clicks are forwarded. The real rendering is the e2e suite's job.
+ * Boxes are dragged and moved with `stubCanvas`, which reports what React Flow would (call it inside `act`).
  *
  * Usage: `vi.mock("@xyflow/react", () => import("../test/reactFlowStub"));`
  */
@@ -15,6 +17,73 @@ type StubNode = {
   type?: string;
   position: { x: number; y: number };
   data: unknown;
+  draggable?: boolean;
+  selected?: boolean;
+};
+
+type Point = { x: number; y: number };
+type StubChange = { id: string; type: "position"; position: Point; dragging: boolean } | { id: string; type: "select"; selected: boolean };
+type AriaLabels = {
+  "node.a11yDescription.default"?: string;
+  "node.a11yDescription.ariaLiveMessage"?: (moved: { direction: string; x: number; y: number }) => string;
+};
+type Handlers = {
+  nodes: StubNode[];
+  nodesDraggable: boolean;
+  onNodesChange?: (changes: never) => void;
+  onNodeDragStart?: () => void;
+  onNodeDragStop?: (event: { clientX: number; clientY: number }) => void;
+  ariaLabelConfig?: AriaLabels;
+};
+
+/** The real one: what a canvas does with the changes React Flow reports is under test. */
+export const { NodeChangeset } = await vi.importActual<typeof import("@xyflow/react")>("@xyflow/react");
+
+let mounted: { current: Handlers } | null = null;
+
+function flow(): Handlers {
+  if (!mounted) throw new Error("no canvas is drawn");
+  return mounted.current;
+}
+
+/** Only a box React Flow would let go of can be moved. */
+function movableNode(id: string): boolean {
+  const { nodes, nodesDraggable } = flow();
+  return nodes.find((node) => node.id === id)?.draggable ?? nodesDraggable;
+}
+
+const report = (change: StubChange) => {
+  const changes = new NodeChangeset([change]);
+  flow().onNodesChange?.(changes as never);
+};
+
+/** The pointer and the keyboard of the canvas last drawn. */
+export const stubCanvas = {
+  /** Takes hold of a box and brings it to `to`, without letting go. False when it cannot be dragged. */
+  hold(id: string, to: Point): boolean {
+    if (!movableNode(id)) return false;
+    flow().onNodeDragStart?.();
+    report({ id, type: "position", position: to, dragging: true });
+    return true;
+  },
+  /** Lets the held box go at `to`, the pointer released at `release` on the screen. */
+  letGo(id: string, to: Point, release: Point = { x: 400, y: 300 }): void {
+    report({ id, type: "position", position: to, dragging: false });
+    flow().onNodeDragStop?.({ clientX: release.x, clientY: release.y });
+  },
+  /** What React Flow reports of a drag that was called off: the box at rest at `to`, and no word that the drag stopped. */
+  callOff(id: string, to: Point): void {
+    report({ id, type: "position", position: to, dragging: false });
+  },
+  /** An arrow key: the box comes to rest at `to` at once. */
+  nudge(id: string, to: Point): void {
+    if (movableNode(id)) report({ id, type: "position", position: to, dragging: false });
+  },
+  /** Enter on React Flow's own tab stop of a box: it asks for the selection and clicks nothing. */
+  select(id: string): void {
+    report({ id, type: "select", selected: true });
+  },
+  ariaLabels: (): AriaLabels => flow().ariaLabelConfig ?? {},
 };
 
 type StubEdge = {
@@ -77,6 +146,11 @@ export function ReactFlow({
   onEdgeClick,
   onlyRenderVisibleElements,
   "data-drawn-nodes": drawnNodes,
+  nodesDraggable = true,
+  onNodesChange,
+  onNodeDragStart,
+  onNodeDragStop,
+  ariaLabelConfig,
   children,
 }: {
   nodes: StubNode[];
@@ -92,8 +166,18 @@ export function ReactFlow({
   onEdgeClick?: (event: unknown, edge: StubEdge) => void;
   onlyRenderVisibleElements?: boolean;
   "data-drawn-nodes"?: number;
+  nodesDraggable?: boolean;
+  onNodesChange?: Handlers["onNodesChange"];
+  onNodeDragStart?: Handlers["onNodeDragStart"];
+  onNodeDragStop?: Handlers["onNodeDragStop"];
+  ariaLabelConfig?: AriaLabels;
   children?: ReactNode;
 }) {
+  const handlers = useRef<Handlers>({ nodes, nodesDraggable });
+  useEffect(() => {
+    handlers.current = { nodes, nodesDraggable, onNodesChange, onNodeDragStart, onNodeDragStop, ariaLabelConfig };
+    mounted = handlers;
+  });
   const nodesRef = useRef(nodes);
   useEffect(() => {
     nodesRef.current = nodes;
@@ -138,7 +222,22 @@ export function ReactFlow({
       {nodes.map((node) => {
         const Node = nodeTypes[node.type ?? ""];
         return (
-          <div key={node.id} data-testid={`node:${node.id}`} data-x={node.position.x} data-y={node.position.y} onClick={(event) => onNodeClick?.(event, node)}>
+          <div
+            key={node.id}
+            className="react-flow__node"
+            onKeyDown={(event) => {
+              // React Flow's selection keys on its own wrapper: Escape takes a selection back, and makes one where there is none.
+              if (!["Enter", " ", "Escape"].includes(event.key)) return;
+              if (!node.selected) report({ id: node.id, type: "select", selected: true });
+              else if (event.key === "Escape") report({ id: node.id, type: "select", selected: false });
+            }}
+            data-testid={`node:${node.id}`}
+            data-x={node.position.x}
+            data-y={node.position.y}
+            data-draggable={String(node.draggable ?? nodesDraggable)}
+            data-selected={String(node.selected ?? false)}
+            onClick={(event) => onNodeClick?.(event, node)}
+          >
             <Node data={node.data} />
           </div>
         );

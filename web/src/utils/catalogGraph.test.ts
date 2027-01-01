@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { graph, graphEdge, graphNode } from "../test/graphFixtures";
 import { boundaryFrames, flowDirection, pictureBounds, toFlowEdges, toFlowNodes, toLayoutRequest, toSuggestedEdges } from "./catalogGraph";
-import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, LARGE_GRAPH_NODES } from "./graphLayout";
+import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, LARGE_GRAPH_NODES, layoutPositions } from "./graphLayout";
 
 const two = graph();
 const positions = { "10": { x: 0, y: 0 }, "11": { x: 300, y: 100 } };
@@ -258,5 +258,40 @@ describe("toSuggestedEdges", () => {
     // Lineage is drawn the way the data flows: from the target to the source.
     expect(over[0]).toMatchObject({ source: "11", target: "10", label: "+1" });
     expect(under[0]).toMatchObject({ source: "10", target: "11", label: "\u22122" });
+  });
+});
+
+describe("toLayoutRequest with kept positions", () => {
+  const three = graph({
+    nodes: [graphNode({ id: 10 }), graphNode({ id: 11 }), graphNode({ id: 12, schemaId: 6, schemaName: "audit" })],
+    edges: [
+      graphEdge({ sourceId: 10, targetId: 11 }),
+      graphEdge({ sourceId: 11, targetId: 12, kind: "DERIVED_FROM" }),
+      graphEdge({ sourceId: 10, targetId: 12 }),
+    ],
+  });
+
+  test("leaves out a kept box and every edge with a kept end, whichever end", () => {
+    const request = toLayoutRequest(three, false, new Set([11]));
+    expect(request.nodes.map((node) => node.id)).toEqual(["10", "12"]);
+    expect(request.edges).toEqual([{ sourceId: "10", targetId: "12" }]);
+    // dagre invents no box for an end it was not given.
+    expect(Object.keys(layoutPositions(request))).toEqual(["10", "12"]);
+  });
+
+  test("counts a boundary around everything over the boxes that remain", () => {
+    expect(toLayoutRequest(three, false).nodes.map((node) => node.cluster)).toEqual(["schema:5", "schema:5", "schema:6"]);
+    // Both that remain are in one schema, so it groups nothing.
+    expect(toLayoutRequest(three, false, new Set([12])).nodes.map((node) => node.cluster)).toEqual([undefined, undefined]);
+  });
+
+  test("is today's when nothing shown is kept", () => {
+    expect(toLayoutRequest(three, false, new Set([99]))).toEqual(toLayoutRequest(three, false));
+  });
+
+  test("is empty when everything is kept, which the layout takes", () => {
+    const request = toLayoutRequest(three, false, new Set([10, 11, 12]));
+    expect([request.nodes, request.edges, request.clusters]).toEqual([[], [], []]);
+    expect(layoutPositions(request)).toEqual({});
   });
 });

@@ -15,6 +15,10 @@ import {
   CLASSIFICATION_NAME_MAX,
   CLASSIFICATION_POSITION_MAX,
   FILTER_LIST_MAX_ITEMS,
+  GRAPH_COORDINATE_MAX,
+  GRAPH_POSITIONS_FORGET_MAX,
+  GRAPH_POSITIONS_KEPT_MAX,
+  GRAPH_POSITIONS_PER_SAVE,
   CONNECTION_FIELD_MAX,
   CONNECTION_PASSWORD_MAX,
   DATABASE_NAME_MAX,
@@ -143,6 +147,9 @@ const LIMITS: ReadonlyArray<readonly [name: string, web: number, contractPaths: 
   ["OWNER_NAME_MAX", OWNER_NAME_MAX, [field("OwnerRequest", "name")]],
   ["OWNER_CONTACT_MAX", OWNER_CONTACT_MAX, [field("OwnerRequest", "contact")]],
   ["OWNER_DESCRIPTION_MAX", OWNER_DESCRIPTION_MAX, [field("OwnerRequest", "description")]],
+  ["GRAPH_POSITIONS_PER_SAVE", GRAPH_POSITIONS_PER_SAVE, [field("GraphPositionsRequest", "positions", "maxItems")]],
+  ["GRAPH_COORDINATE_MAX", GRAPH_COORDINATE_MAX, [field("GraphPosition", "x", "maximum"), field("GraphPosition", "y", "maximum")]],
+  ["GRAPH_POSITIONS_FORGET_MAX", GRAPH_POSITIONS_FORGET_MAX, ["paths./api/v1/graph/positions.delete.parameters.name=databaseId.schema.maxItems"]],
   ["BULK_ASSET_LIMIT", BULK_ASSET_LIMIT, [field("AssetBulkMetadataRequest", "assetIds", "maxItems")]],
   ["DATABASE_NAME_MAX", DATABASE_NAME_MAX, [field("DatabaseRequest", "name")]],
   [
@@ -189,6 +196,14 @@ describe("the limits the web checks by hand", () => {
   test("no name is listed twice, so a limit is pinned in one place", () => {
     const names = LIMITS.map(([name]) => name);
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  test("a box is kept as far to the left and up as to the right and down", () => {
+    for (const axis of ["x", "y"]) expect(at(`components.schemas.GraphPosition.properties.${axis}.minimum`)).toBe(-GRAPH_COORDINATE_MAX);
+  });
+
+  test("the number of kept positions is the one the contract's words say", () => {
+    expect(at("paths./api/v1/graph/positions.post.description")).toContain(`more than ${GRAPH_POSITIONS_KEPT_MAX} at this level`);
   });
 
   test("a page size the pager offers is one the server serves", () => {

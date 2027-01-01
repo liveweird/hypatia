@@ -61,6 +61,15 @@ export const ASSET_CLASSIFICATIONS_MAX = 50;
 /** Why a result does not need a classification: `LineageExemptionRequest.note`. */
 export const EXEMPTION_NOTE_MAX = 2000;
 
+/** The most positions of one save of the graph's boxes: `GraphPositionsRequest.positions`. */
+export const GRAPH_POSITIONS_PER_SAVE = 500;
+/** How far from the middle a box can be kept, either way: `GraphPosition.x` and `y`. */
+export const GRAPH_COORDINATE_MAX = 1_000_000;
+/** The most databases one "back to automatic" names: `databaseId` of `DELETE /api/v1/graph/positions`. */
+export const GRAPH_POSITIONS_FORGET_MAX = 100;
+/** The most positions one person keeps at one level (the contract says so in words, not in a number it keeps). */
+export const GRAPH_POSITIONS_KEPT_MAX = 5_000;
+
 /** The most assets one bulk change takes: `AssetBulkMetadataRequest.assetIds`. */
 export const BULK_ASSET_LIMIT = 500;
 

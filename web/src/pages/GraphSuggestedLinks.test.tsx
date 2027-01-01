@@ -35,6 +35,7 @@ function setup(lines: SuggestedGraphLine[], extra: MockRoute[] = []) {
   const fetchMock = mockFetch([
     ...extra,
     { method: "POST", match: "/api/v1/graph/suggested-links", respond: () => jsonResponse(200, { level: "TABLE", lines, truncated: false }) },
+    { match: "/api/v1/graph/positions", respond: { status: 200, body: { level: "TABLE", positions: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
     { match: "/api/v1/saved-filters", respond: () => jsonResponse(200, page([])) },
     { match: "/api/v1/assets/10", respond: { status: 200, body: assetDetail({ id: 10, kind: "TABLE", name: "invoices" }) } },

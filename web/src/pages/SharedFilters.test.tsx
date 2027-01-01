@@ -36,6 +36,7 @@ function serve(extra: MockRoute[] = []) {
     { match: "/api/v1/classifications", respond: { status: 200, body: { items: [classification()] } } },
     { match: "/api/v1/owners", respond: { status: 200, body: { items: [ownerEntry()] } } },
     { match: "/api/v1/suggestions/counts", respond: { status: 200, body: { items: [] } } },
+    { match: "/api/v1/graph/positions", respond: { status: 200, body: { level: "TABLE", positions: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
     { match: "/api/v1/lineage", respond: () => jsonResponse(200, shopLineage()) },
     { match: "/api/v1/lineage/paths", respond: () => jsonResponse(200, shopLineagePaths()) },

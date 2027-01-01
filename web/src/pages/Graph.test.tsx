@@ -51,6 +51,7 @@ type Setup = ReturnType<typeof setup>;
 function setup(extra: MockRoute[] = []) {
   const fetchMock = mockFetch([
     ...extra,
+    { match: "/api/v1/graph/positions", respond: { status: 200, body: { level: "TABLE", positions: [] } } },
     { match: "/api/v1/graph", respond: () => jsonResponse(200, graph()) },
     { match: "/api/v1/assets/10", respond: { status: 200, body: assetDetail({ id: 10, kind: "TABLE", name: "invoices" }) } },
     { match: "/api/v1/query/vocabulary", respond: { status: 200, body: { labels: [], relationships: [], examples: [] } } },

@@ -1,6 +1,7 @@
 package ch.nokillswit.users
 
 import ch.nokillswit.auth.hashPassword
+import ch.nokillswit.catalog.removeGraphPositionsOfAccount
 import ch.nokillswit.infra.db.containsNormalized
 import ch.nokillswit.infra.db.quantizedForInList
 import ch.nokillswit.infra.paging.PageRequest
@@ -402,6 +403,8 @@ class UserService(private val database: R2dbcDatabase) {
         Users.update({ (Users.id eq id) and human() }) {
             it[markedAsDeleted] = true
         }
+        // After the account's row, which a save of a position shares before it takes any of them.
+        removeGraphPositionsOfAccount(id)
         GuardedMutation.DONE
     }
 

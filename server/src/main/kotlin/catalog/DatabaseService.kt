@@ -392,11 +392,15 @@ class DatabaseService(private val database: R2dbcDatabase, private val cipher: F
         closeSuggestionsOfDatabase(id, actingUserId)
         SqlText("UPDATE assets SET state = 'DELETED', state_changed_at = ").bind(System.currentTimeMillis())
             .sql(" WHERE database_id = ").bind(id).execute()
-        Databases.update({ Databases.id eq id }) {
+        val removed = Databases.update({ Databases.id eq id }) {
             it[markedAsDeleted] = true
             it.connection(null, null)
             it.schedule(null, actingUserId, null)
         }
+        // LAST: after it no other row is asked for. The deletion of an account takes the account's row and then its positions, and the
+        // lines above ask for the row of whoever deletes this database.
+        removeGraphPositionsOfDatabase(id)
+        removed
     }
 
     /**

@@ -1125,6 +1125,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/graph/positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the caller put the boxes of the graph
+         * @description Every position the caller keeps at one `level`, by `assetId`: their own only, and nobody else's are ever told. Not
+         *     paged: one person keeps at most 5000 at a level. A position is a place in the picture of the asset's own database at that
+         *     level. One of an asset that is gone from its database (`REMOVED`) is kept and listed; those of a database that is no longer
+         *     in the catalog are not. Integration keys cannot call this endpoint.
+         */
+        get: operations["getGraphPositions"];
+        put?: never;
+        /**
+         * Keep where boxes of the graph were put
+         * @description Adds the positions, and replaces those the caller keeps for the same assets at this level; each asset once. The database of
+         *     a position is the asset's. An id that is not an asset of the level's kind in a database of the catalog is left out without a
+         *     word: the screen may be older than the catalog. The last write wins, box by box. It takes no lock on a database. `409` with the
+         *     problem `type` `urn:hypatia:graph-position-limit` when the caller would keep more than 5000 at this level, and `409`
+         *     `urn:hypatia:database-busy` (`databases` empty) when another change holds what it needs for longer than about five seconds;
+         *     either way nothing is written. Deleting a database or an account deletes its positions. Integration keys cannot call this
+         *     endpoint.
+         */
+        post: operations["keepGraphPositions"];
+        /**
+         * Put the boxes of databases back to automatic
+         * @description Forgets every position the caller keeps at this level for the named databases, those of assets that are not shown
+         *     included. `404` when they keep none there, also for a database that does not exist. `409` `urn:hypatia:database-busy`
+         *     (`databases` empty) when another change holds what it needs for longer than about five seconds, and then nothing is
+         *     forgotten. Integration keys cannot call this endpoint.
+         */
+        delete: operations["forgetGraphPositions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lineage": {
         parameters: {
             query?: never;
@@ -4205,6 +4245,37 @@ export interface components {
             total: number;
             truncated: boolean;
         };
+        /** @description Where the top left corner of a box was put, in whole pixels of the picture of its database. */
+        GraphPosition: {
+            /** Format: int32 */
+            assetId: number;
+            /** Format: int32 */
+            x: number;
+            /** Format: int32 */
+            y: number;
+        };
+        GraphPositionsRequest: {
+            level: components["schemas"]["GraphLevel"];
+            /** @description Each asset once. */
+            positions: components["schemas"]["GraphPosition"][];
+        };
+        KeptGraphPosition: {
+            /** Format: int32 */
+            assetId: number;
+            /**
+             * Format: int32
+             * @description The database of the asset.
+             */
+            databaseId: number;
+            /** Format: int32 */
+            x: number;
+            /** Format: int32 */
+            y: number;
+        };
+        GraphPositionsResponse: {
+            level: components["schemas"]["GraphLevel"];
+            positions: components["schemas"]["KeptGraphPosition"][];
+        };
         LineageColumn: {
             /** Format: int32 */
             id: number;
@@ -5638,7 +5709,7 @@ export interface components {
             status: number;
             detail?: string;
             instance?: string;
-            /** @description Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for; empty when a reference to Toadie could not be added because a reading of Toadie was being published. */
+            /** @description Only with `urn:hypatia:database-busy`, and then always. For a new key and a change of a key's access: the names of the databases on the lists that an import or a deletion still held when the request gave up; empty when they were free again by the time they were looked for. For a write of the catalog: the one database it gave up waiting for; empty when a reference to Toadie could not be added because a reading of Toadie was being published, and for a save or a reset of positions on the graph. */
             databases?: string[];
         };
         /** @description RFC 7807 problem detail. Served as `application/problem+json`. */
@@ -5785,6 +5856,8 @@ export interface components {
          *     always appended as a deterministic tiebreaker.
          */
         Sort: string;
+        /** @description The level of the graph; `400` when it is absent, blank, repeated or unknown. */
+        GraphPositionLevel: components["schemas"]["GraphLevel"];
         /** @description Case- and diacritics-insensitive substring of the name. */
         NameSearch: string;
         /**
@@ -7601,6 +7674,102 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    getGraphPositions: {
+        parameters: {
+            query: {
+                /** @description The level of the graph; `400` when it is absent, blank, repeated or unknown. */
+                level: components["parameters"]["GraphPositionLevel"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The positions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphPositionsResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    keepGraphPositions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphPositionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description `urn:hypatia:graph-position-limit` (more than 5000 would be kept at this level) or `urn:hypatia:database-busy` (another change held what the save needs; the same request may succeed a moment later). Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
+            500: components["responses"]["InternalServerError"];
+        };
+    };
+    forgetGraphPositions: {
+        parameters: {
+            query: {
+                /** @description The level of the graph; `400` when it is absent, blank, repeated or unknown. */
+                level: components["parameters"]["GraphPositionLevel"];
+                /** @description Repeat the parameter for each database. */
+                databaseId: number[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description `urn:hypatia:database-busy` (another change held what the reset needs). Nothing was forgotten. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["DatabaseBusyProblem"];
+                };
+            };
             500: components["responses"]["InternalServerError"];
         };
     };

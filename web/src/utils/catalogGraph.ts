@@ -48,6 +48,8 @@ function boundariesOf(node: GraphNode, level: GraphLevel): Boundary[] {
   return boundaries;
 }
 
+const NOTHING_KEPT: ReadonlySet<number> = new Set();
+
 /** A link as drawn: data flows from the target of a `DERIVED_FROM` to its source, so that edge is turned around. */
 export function flowDirection(edge: Pick<GraphEdge, "kind" | "sourceId" | "targetId">): { source: number; target: number } {
   return edge.kind === "DERIVED_FROM"
@@ -55,24 +57,31 @@ export function flowDirection(edge: Pick<GraphEdge, "kind" | "sourceId" | "targe
     : { source: edge.sourceId, target: edge.targetId };
 }
 
-export function toLayoutRequest(graph: Graph, showAll: boolean): LayoutRequest {
+/**
+ * What the automatic layout places: every box but those the person keeps a position for (`arrange` puts the two together).
+ */
+export function toLayoutRequest(graph: Graph, showAll: boolean, kept: Pick<ReadonlySet<number>, "has"> = NOTHING_KEPT): LayoutRequest {
+  const placed = graph.nodes.filter((node) => !kept.has(node.id));
   // A boundary around everything groups nothing, and would only make the layout slower.
   const members = new Map<string, number>();
-  const all = graph.nodes.map((node) => boundariesOf(node, graph.level).map((boundary) => boundary.key));
+  const all = placed.map((node) => boundariesOf(node, graph.level).map((boundary) => boundary.key));
   for (const key of all.flat()) members.set(key, (members.get(key) ?? 0) + 1);
 
   const parents = new Map<string, string | undefined>();
-  const nodes = graph.nodes.map((node, index) => {
-    const keys = all[index].filter((key) => members.get(key) !== graph.nodes.length);
+  const nodes = placed.map((node, index) => {
+    const keys = all[index].filter((key) => members.get(key) !== placed.length);
     keys.forEach((key, depth) => parents.set(key, keys[depth + 1]));
     return { id: String(node.id), cluster: keys.at(0) };
   });
   return {
     nodes,
-    edges: graph.edges.map((edge) => {
-      const { source, target } = flowDirection(edge);
-      return { sourceId: String(source), targetId: String(target) };
-    }),
+    // An edge to a box that is not placed has no end here: dagre would invent a box for it.
+    edges: graph.edges
+      .filter((edge) => !kept.has(edge.sourceId) && !kept.has(edge.targetId))
+      .map((edge) => {
+        const { source, target } = flowDirection(edge);
+        return { sourceId: String(source), targetId: String(target) };
+      }),
     clusters: [...parents].map(([key, parent]) => ({ key, parent })),
     options: layoutOptions(graph.nodes.length, showAll),
   };

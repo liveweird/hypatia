@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge, Button, Group, Stack, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ export default function GraphQueryBar({
   onRun,
   onClear,
   refused,
+  beside,
 }: {
   draft: string;
   onChange: (value: string) => void;
@@ -25,6 +26,8 @@ export default function GraphQueryBar({
   onRun: () => void;
   onClear: () => void;
   refused: QueryDiagnostic[];
+  /** Stands in the row of the toggle, which has room: a row of its own would push the canvas down. */
+  beside?: ReactNode;
 }) {
   const { t } = useTranslation();
   // A query that arrived in the address is shown, not hidden behind a toggle: with the page, and when it changes on a page that is
@@ -53,6 +56,7 @@ export default function GraphQueryBar({
             )
           }
         />
+        {beside}
       </Group>
       {open && (
         <div id="graph-query">
